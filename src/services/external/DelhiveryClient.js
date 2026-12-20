@@ -135,6 +135,17 @@ exports.checkServiceability = async ({ destinationPincode }) => {
   };
 };
 
+// Delhivery's consignee phone must be a plain 10-digit Indian mobile number.
+// Addresses store it as "+91XXXXXXXXXX"; sent like that, Delhivery accepted
+// the shipment but silently dropped the phone (confirmed live Dec 2026:
+// Consignee.Telephone1 came back empty and the label printed "Phone:" with
+// nothing after it), so the courier had no way to call the customer.
+// Keep only the digits and take the last 10, which strips +91 / 91 / 0.
+const toDelhiveryPhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+};
+
 /**
  * Create a shipment (waybill) for an order. Delhivery's "Cash Memo
  * Upload" (cmu) endpoint — form-encoded body, one shipment per call here
@@ -151,7 +162,7 @@ exports.createShipment = (payload) => {
         city: payload.consignee.city,
         state: payload.consignee.state,
         country: 'India',
-        phone: payload.consignee.phone,
+        phone: toDelhiveryPhone(payload.consignee.phone),
         order: payload.order_id,
         payment_mode: payload.payment_mode === 'COD' ? 'COD' : 'Prepaid',
         cod_amount: payload.cod_amount || 0,

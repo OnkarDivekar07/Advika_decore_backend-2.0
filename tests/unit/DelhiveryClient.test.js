@@ -131,6 +131,42 @@ describe('createShipment', () => {
       weight: 600,
     });
   });
+
+  // Regression: a "+91XXXXXXXXXX" phone was accepted but silently dropped by
+  // Delhivery (empty Consignee.Telephone1, blank "Phone:" on the label).
+  it.each([
+    ['+919876543210', '9876543210'],
+    ['+91 98765 43210', '9876543210'],
+    ['919876543210', '9876543210'],
+    ['09876543210', '9876543210'],
+    ['9876543210', '9876543210'],
+  ])('sends phone %p to Delhivery as the 10-digit %p', async (stored, sent) => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({ success: true, packages: [{ waybill: 'AWB1', status: 'Success' }] })
+    );
+    const client = loadClient();
+
+    await client.createShipment({
+      order_id: 'order_1',
+      payment_mode: 'PREPAID',
+      pickup_location_name: 'Main Warehouse',
+      consignee: {
+        name: 'Jane Doe',
+        phone: stored,
+        address: '221B Baker Street',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        pincode: '400001',
+      },
+      quantity: 1,
+      total_amount: 100,
+      weight_kg: 0.5,
+    });
+
+    const [, options] = mockFetch.mock.calls[0];
+    const data = JSON.parse(new URLSearchParams(options.body).get('data'));
+    expect(data.shipments[0].phone).toBe(sent);
+  });
 });
 
 describe('trackShipment', () => {
