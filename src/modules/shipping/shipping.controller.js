@@ -135,3 +135,41 @@ exports.delhiveryWebhook = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.schedulePickup = async (req, res, next) => {
+  try {
+    const { pickupDate, pickupTime, expectedPackageCount } = req.body;
+
+    // Blank form fields mean "use the default", not "send an empty value".
+    const result = await shippingService.schedulePickup({
+      pickupDate,
+      pickupTime: pickupTime || undefined,
+      expectedPackageCount: expectedPackageCount || undefined,
+    });
+
+    // Same carrier-isolation rule as toPublicShipment: Delhivery's raw reply
+    // stays server-side.
+    const { raw, ...publicResult } = result;
+    res.sendResponse({
+      message: 'Pickup requested with Delhivery',
+      data: publicResult,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getShipmentLabel = async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+
+    const result = await shippingService.getShipmentLabel(orderId);
+
+    res.sendResponse({
+      message: 'Shipping label fetched successfully',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

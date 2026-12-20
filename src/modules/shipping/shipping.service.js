@@ -770,3 +770,138 @@ exports.handleDelhiveryWebhookEvent = async (payload) => {
 
   await syncOrderStatusFromShipment(shipment.orderId, status);
 };
+
+// Delhivery's error replies come in a few shapes (`rmk`, `error` as a string,
+// `error` as an object with its own `message`, ...), and delhiveryRequest's
+// generic extraction can't flatten the object case. Pull a readable reason
+// out of the raw body so an admin sees Delhivery's actual words.
+function delhiveryErrorReason(error) {
+  const raw = error?.raw || {};
+  const candidates = [
+    raw.rmk,
+    typeof raw.error === 'string' ? raw.error : raw.error?.message,
+    raw.message,
+    raw.prepaid,
+    Array.isArray(raw.packages) ? raw.packages[0]?.remarks : undefined,
+  ];
+  const found = candidates.find(
+    (value) => typeof value === 'string' && value.trim()
+  );
+  return found || error?.message || 'unknown error';
+}
+
+/**
+ * Book a Delhivery courier pickup at the registered warehouse
+ * (DELHIVERY_PICKUP_LOCATION_NAME). Admin-only, and deliberately separate
+ * from createShipmentForOrder: Delhivery takes one pickup request per
+ * warehouse per slot covering every package ready there, so booking one per
+ * shipment would create duplicate requests on busy days.
+ *
+ * Nothing is persisted: Delhivery is the record of booked pickups, and its
+ * pickup id is returned for the admin to note. Resolves to
+ * `{ pickupId, pickupDate, pickupTime, expectedPackageCount, raw }`.
+ */
+exports.schedulePickup = async ({
+  pickupDate,
+  pickupTime = '11:00',
+  expectedPackageCount = 1,
+}) => {
+  if (!DELHIVERY_PICKUP_LOCATION_NAME) {
+    throw new CustomError(
+      'Pickup location is not configured (DELHIVERY_PICKUP_LOCATION_NAME).',
+      500
+    );
+  }
+
+  // Delhivery wants HH:MM:SS; the admin form sends HH:MM.
+  const normalizedTime =
+    pickupTime.length === 5 ? `${pickupTime}:00` : pickupTime;
+
+  let response;
+  try {
+    response = await delhiveryClient.createPickupRequest({
+      pickupLocationName: DELHIVERY_PICKUP_LOCATION_NAME,
+      pickupDate,
+      pickupTime: normalizedTime,
+      expectedPackageCount,
+    });
+  } catch (error) {
+    if (error.isTimeout || error.statusCode >= 500) {
+      throw new CustomError(
+        'Delhivery did not respond to the pickup request. Please try again in a moment.',
+        503
+      );
+    }
+    throw new CustomError(
+      `Delhivery declined the pickup request: ${delhiveryErrorReason(error)}`,
+      422
+    );
+  }
+
+  const pickupId = response?.pickup_id ?? response?.pickupId ?? null;
+  if (!pickupId) {
+    // A 2xx without a pickup id is not a booking we can stand behind (same
+    // reasoning as createShipmentForOrder's missing-waybill guard).
+    throw new CustomError(
+      `Delhivery did not confirm the pickup: ${delhiveryErrorReason({ raw: response })}`,
+      422
+    );
+  }
+
+  logger.info(
+    `[shipping] Delhivery pickup booked: id=${pickupId} date=${pickupDate} time=${normalizedTime} packages=${expectedPackageCount}`
+  );
+
+  return {
+    pickupId,
+    pickupDate: response?.pickup_date || pickupDate,
+    pickupTime: response?.pickup_time || normalizedTime,
+    expectedPackageCount,
+    raw: response,
+  };
+};
+
+/**
+ * Get a printable shipping-label PDF link for an order's shipment.
+ * Admin-only. Delhivery hosts the generated PDF; the link it returns is
+ * short-lived, so a fresh one is fetched on every call rather than stored.
+ * Resolves to `{ labelUrl, trackingId }`.
+ */
+exports.getShipmentLabel = async (orderId) => {
+  const shipment = await prisma.shipment.findUnique({ where: { orderId } });
+  if (!shipment) {
+    throw new CustomError('No shipment found for this order', 404);
+  }
+  if (shipment.status === 'CANCELLED') {
+    throw new CustomError('This shipment was cancelled; there is no label to print.', 400);
+  }
+  if (!shipment.trackingId) {
+    throw new CustomError('This shipment has no waybill yet.', 400);
+  }
+
+  let response;
+  try {
+    response = await delhiveryClient.getPackingSlip(shipment.trackingId);
+  } catch (error) {
+    if (error.isTimeout || error.statusCode >= 500) {
+      throw new CustomError(
+        'Delhivery did not respond while generating the label. Please try again in a moment.',
+        503
+      );
+    }
+    throw new CustomError(
+      `Could not get the label from Delhivery: ${delhiveryErrorReason(error)}`,
+      502
+    );
+  }
+
+  const labelUrl = response?.packages?.[0]?.pdf_download_link;
+  if (!labelUrl) {
+    throw new CustomError(
+      'Delhivery did not return a label for this waybill. You can still print it from the Delhivery dashboard.',
+      502
+    );
+  }
+
+  return { labelUrl, trackingId: shipment.trackingId };
+};

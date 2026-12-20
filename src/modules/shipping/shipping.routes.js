@@ -8,6 +8,8 @@ const {
   trackShipment,
   cancelShipment,
   delhiveryWebhook,
+  schedulePickup,
+  getShipmentLabel,
 } = require('./shipping.controller');
 
 const authenticate = require('@middlewares/authenticate');
@@ -17,6 +19,7 @@ const {
   validateServiceabilityCheck,
   validateOrderIdParam,
   validateCancelShipment,
+  validateSchedulePickup,
 } = require('./shipping.validation');
 
 /**
@@ -88,6 +91,33 @@ router.post(
   validateCancelShipment,
   validateRequest,
   cancelShipment
+);
+
+/**
+ * @route   POST /api/shipping/pickup
+ * @desc    Book a Delhivery courier pickup at the registered warehouse
+ *          (one request per day covers every package ready there)
+ * @access  Admin
+ */
+router.post(
+  '/pickup',
+  authorizeAdminOnly,
+  validateSchedulePickup,
+  validateRequest,
+  schedulePickup
+);
+
+/**
+ * @route   GET /api/shipping/:orderId/label
+ * @desc    Fresh, short-lived Delhivery PDF link for the order's shipping label
+ * @access  Admin
+ */
+router.get(
+  '/:orderId/label',
+  authorizeAdminOnly,
+  validateOrderIdParam,
+  validateRequest,
+  getShipmentLabel
 );
 
 module.exports = router;

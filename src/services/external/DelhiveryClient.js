@@ -222,6 +222,50 @@ exports.updateShipment = (waybill, updates) => {
 };
 
 /**
+ * Ask Delhivery to send a courier to collect packages from a registered
+ * warehouse. Creating a shipment (createShipment above) only manifests a
+ * waybill; without a pickup request (or an account-level auto daily pickup
+ * arranged with Delhivery), nobody comes to collect it.
+ *
+ * Unlike /api/cmu/create.json, this endpoint takes a plain JSON body. One
+ * request covers every package ready at that warehouse for that slot, so it
+ * is booked per warehouse per day, not per shipment.
+ *
+ * NOT yet confirmed against a live account the way create/track/cancel were
+ * (see the file header): request shape follows Delhivery's documented
+ * `/fm/request/new/` contract. Delhivery's own error text is surfaced to the
+ * admin as-is (see shipping.service.js's schedulePickup), so a shape
+ * mismatch shows up on the first real use instead of failing silently.
+ */
+exports.createPickupRequest = ({
+  pickupLocationName,
+  pickupDate,
+  pickupTime,
+  expectedPackageCount,
+}) =>
+  delhiveryRequest('/fm/request/new/', {
+    method: 'POST',
+    body: JSON.stringify({
+      pickup_location: pickupLocationName,
+      pickup_date: pickupDate, // YYYY-MM-DD
+      pickup_time: pickupTime, // HH:MM:SS
+      expected_package_count: expectedPackageCount,
+    }),
+  });
+
+/**
+ * Fetch the printable shipping label ("packing slip") for a waybill. With
+ * `pdf=true`, Delhivery generates the PDF itself and replies with a
+ * short-lived download link per package (`packages[].pdf_download_link`).
+ *
+ * Same "documented, not yet confirmed live" caveat as createPickupRequest.
+ */
+exports.getPackingSlip = (waybill) =>
+  delhiveryRequest(
+    `/api/p/packing_slip?wbns=${encodeURIComponent(waybill)}&pdf=true`
+  );
+
+/**
  * Verify the signature Delhivery sends on webhook calls, so we know a
  * status update actually came from Delhivery and not a spoofed request.
  * Same constant-time comparison pattern as payment.service.js's Razorpay

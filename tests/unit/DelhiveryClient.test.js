@@ -218,3 +218,43 @@ describe('verifyWebhookSignature', () => {
     expect(client.verifyWebhookSignature(rawBody, 'wrong-signature')).toBe(false);
   });
 });
+
+describe('createPickupRequest', () => {
+  it('POSTs a JSON body to /fm/request/new/', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ pickup_id: 1 }));
+    const client = loadClient();
+
+    await client.createPickupRequest({
+      pickupLocationName: 'ADVIKA AUTO B2C',
+      pickupDate: '2030-01-15',
+      pickupTime: '11:00:00',
+      expectedPackageCount: 2,
+    });
+
+    const [url, options] = mockFetch.mock.calls[0];
+    expect(url).toBe('https://track.delhivery.com/fm/request/new/');
+    expect(options.method).toBe('POST');
+    expect(options.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(options.body)).toEqual({
+      pickup_location: 'ADVIKA AUTO B2C',
+      pickup_date: '2030-01-15',
+      pickup_time: '11:00:00',
+      expected_package_count: 2,
+    });
+  });
+});
+
+describe('getPackingSlip', () => {
+  it('GETs the packing slip as a PDF for the waybill', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ packages: [] }));
+    const client = loadClient();
+
+    await client.getPackingSlip('AWB 1/2');
+
+    const [url, options] = mockFetch.mock.calls[0];
+    expect(url).toBe(
+      'https://track.delhivery.com/api/p/packing_slip?wbns=AWB%201%2F2&pdf=true'
+    );
+    expect(options.method).toBe('GET');
+  });
+});

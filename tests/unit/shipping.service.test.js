@@ -10,6 +10,8 @@ jest.mock('../../src/services/external/DelhiveryClient', () => ({
   cancelShipment: jest.fn(),
   updateShipment: jest.fn(),
   verifyWebhookSignature: jest.fn(),
+  createPickupRequest: jest.fn(),
+  getPackingSlip: jest.fn(),
 }));
 
 const mockOrder = { findUnique: jest.fn(), update: jest.fn() };
@@ -1109,6 +1111,123 @@ describe('handleDelhiveryWebhookEvent', () => {
     expect(mockShipment.update).toHaveBeenCalledWith({
       where: { trackingId: 'AWB123' },
       data: expect.objectContaining({ status: 'DELIVERED' }),
+    });
+  });
+});
+
+describe('schedulePickup', () => {
+  it('books a pickup at the configured warehouse, padding HH:MM to HH:MM:SS', async () => {
+    delhiveryClient.createPickupRequest.mockResolvedValue({
+      pickup_id: 98765,
+      pickup_date: '2030-01-15',
+      pickup_time: '11:00:00',
+    });
+
+    const result = await shippingService.schedulePickup({
+      pickupDate: '2030-01-15',
+      pickupTime: '11:00',
+      expectedPackageCount: 3,
+    });
+
+    expect(delhiveryClient.createPickupRequest).toHaveBeenCalledWith({
+      pickupLocationName: 'dummy_pickup_location',
+      pickupDate: '2030-01-15',
+      pickupTime: '11:00:00',
+      expectedPackageCount: 3,
+    });
+    expect(result).toMatchObject({ pickupId: 98765, expectedPackageCount: 3 });
+  });
+
+  it('defaults to 11:00 and one package when not given', async () => {
+    delhiveryClient.createPickupRequest.mockResolvedValue({ pickup_id: 1 });
+
+    await shippingService.schedulePickup({ pickupDate: '2030-01-15' });
+
+    expect(delhiveryClient.createPickupRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ pickupTime: '11:00:00', expectedPackageCount: 1 })
+    );
+  });
+
+  it("surfaces Delhivery's own reason when it declines (object-shaped error)", async () => {
+    const err = new Error('[object Object]');
+    err.statusCode = 400;
+    err.raw = { error: { message: 'Pickup already exists for this slot' } };
+    delhiveryClient.createPickupRequest.mockRejectedValue(err);
+
+    await expect(
+      shippingService.schedulePickup({ pickupDate: '2030-01-15' })
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      message: expect.stringContaining('Pickup already exists for this slot'),
+    });
+  });
+
+  it('maps a timeout to a retryable 503', async () => {
+    const err = new Error('timed out');
+    err.isTimeout = true;
+    delhiveryClient.createPickupRequest.mockRejectedValue(err);
+
+    await expect(
+      shippingService.schedulePickup({ pickupDate: '2030-01-15' })
+    ).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('refuses to report success when Delhivery returns no pickup id', async () => {
+    delhiveryClient.createPickupRequest.mockResolvedValue({ success: false });
+
+    await expect(
+      shippingService.schedulePickup({ pickupDate: '2030-01-15' })
+    ).rejects.toMatchObject({ statusCode: 422 });
+  });
+});
+
+describe('getShipmentLabel', () => {
+  it("returns Delhivery's PDF link for the order's waybill", async () => {
+    mockShipment.findUnique.mockResolvedValue({
+      orderId: 'order_1',
+      trackingId: 'AWB123',
+      status: 'CREATED',
+    });
+    delhiveryClient.getPackingSlip.mockResolvedValue({
+      packages: [{ pdf_download_link: 'https://labels.example/AWB123.pdf' }],
+    });
+
+    const result = await shippingService.getShipmentLabel('order_1');
+
+    expect(delhiveryClient.getPackingSlip).toHaveBeenCalledWith('AWB123');
+    expect(result).toEqual({
+      labelUrl: 'https://labels.example/AWB123.pdf',
+      trackingId: 'AWB123',
+    });
+  });
+
+  it('404s when the order has no shipment', async () => {
+    mockShipment.findUnique.mockResolvedValue(null);
+
+    await expect(shippingService.getShipmentLabel('order_1')).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(delhiveryClient.getPackingSlip).not.toHaveBeenCalled();
+  });
+
+  it('refuses a cancelled shipment without calling Delhivery', async () => {
+    mockShipment.findUnique.mockResolvedValue({
+      trackingId: 'AWB123',
+      status: 'CANCELLED',
+    });
+
+    await expect(shippingService.getShipmentLabel('order_1')).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(delhiveryClient.getPackingSlip).not.toHaveBeenCalled();
+  });
+
+  it('502s when Delhivery returns no PDF link', async () => {
+    mockShipment.findUnique.mockResolvedValue({ trackingId: 'AWB123', status: 'CREATED' });
+    delhiveryClient.getPackingSlip.mockResolvedValue({ packages: [{}] });
+
+    await expect(shippingService.getShipmentLabel('order_1')).rejects.toMatchObject({
+      statusCode: 502,
     });
   });
 });

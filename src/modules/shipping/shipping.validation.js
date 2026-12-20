@@ -54,3 +54,31 @@ exports.validateCancelShipment = [
   ...exports.validateOrderIdParam,
   body('reason').optional().isString().withMessage('reason must be a string'),
 ];
+
+// Today in India (IST), as YYYY-MM-DD: Delhivery pickup dates are local to
+// the warehouse, and the server runs in UTC.
+const todayInIndia = () =>
+  new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+exports.validateSchedulePickup = [
+  body('pickupDate')
+    .trim()
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('pickupDate must be YYYY-MM-DD')
+    .custom((val) => !Number.isNaN(Date.parse(`${val}T00:00:00Z`)))
+    .withMessage('pickupDate is not a real date')
+    .custom((val) => val >= todayInIndia())
+    .withMessage('pickupDate cannot be in the past'),
+
+  body('pickupTime')
+    .optional({ values: 'falsy' })
+    .trim()
+    .matches(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/)
+    .withMessage('pickupTime must be HH:MM (24-hour)'),
+
+  body('expectedPackageCount')
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage('expectedPackageCount must be a whole number from 1 to 100')
+    .toInt(),
+];
