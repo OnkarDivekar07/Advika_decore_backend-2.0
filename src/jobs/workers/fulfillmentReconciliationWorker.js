@@ -11,6 +11,7 @@
 // permanently" review finding this closes.
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const logger = require('@config/logger');
 const paymentService = require('@modules/payment/payment.service');
 
@@ -23,7 +24,7 @@ const fulfillmentReconciliationWorker = new Worker(
     }
     return results;
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 fulfillmentReconciliationWorker.on('failed', (job, err) => {

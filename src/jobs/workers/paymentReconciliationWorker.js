@@ -10,6 +10,7 @@
 // them in limbo.
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const logger = require('@config/logger');
 const paymentService = require('@modules/payment/payment.service');
 
@@ -26,7 +27,7 @@ const paymentReconciliationWorker = new Worker(
     }
     return results;
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 paymentReconciliationWorker.on('failed', (job, err) => {

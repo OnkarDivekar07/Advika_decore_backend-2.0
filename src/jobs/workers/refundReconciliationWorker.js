@@ -12,6 +12,7 @@
 // instead, which is durable from the moment a refund is first requested.
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const logger = require('@config/logger');
 const paymentService = require('@modules/payment/payment.service');
 
@@ -24,7 +25,7 @@ const refundReconciliationWorker = new Worker(
     }
     return results;
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 refundReconciliationWorker.on('failed', (job, err) => {

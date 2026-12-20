@@ -1,5 +1,6 @@
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const awsService = require('../../services/external/AWSUploads');
 const { compressImageBuffer } = require('@utils/imageUtils');
 const { generateUniqueProductFilenames } = require('@utils/bannerHelpers');
@@ -145,7 +146,7 @@ const imageWorker = new Worker(
 
     throw new Error(`Unknown job type: ${name}`);
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 imageWorker.on('failed', (job, err) => {

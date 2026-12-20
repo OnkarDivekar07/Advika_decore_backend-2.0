@@ -1,6 +1,7 @@
 // src/jobs/workers/clearCartWorker.js
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const Prisma = require('@config/prisma');
 const logger = require('@config/logger');
 
@@ -21,7 +22,7 @@ const clearCartWorker = new Worker(
     await Prisma.cart.deleteMany({ where: { userId } });
     return { message: `Cart with userId ${userId} cleared` };
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 clearCartWorker.on('failed', (job, err) => {

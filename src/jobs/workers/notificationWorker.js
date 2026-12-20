@@ -13,6 +13,7 @@
 // still reflects the order's real state by the time it actually runs.
 const { Worker } = require('bullmq');
 const connection = require('@config/redis');
+const workerOptions = require('@config/workerOptions');
 const prisma = require('@config/prisma');
 const logger = require('@config/logger');
 const notificationService = require('@modules/notification/notification.service');
@@ -58,7 +59,7 @@ const notificationWorker = new Worker(
       paymentMethod: order.paymentStatus === 'cod_pending' ? 'cod' : 'online',
     });
   },
-  { connection }
+  { connection, ...workerOptions }
 );
 
 // Retry/backoff for this queue live on notificationQueue.js's
