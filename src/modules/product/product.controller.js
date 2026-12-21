@@ -60,6 +60,7 @@ exports.createProduct = async (req, res, next) => {
       isBestSeller,
       rating,
       reviewCount,
+      weightKg,
     } = req.body;
 
     category = normalizeCategory(category);
@@ -79,6 +80,7 @@ exports.createProduct = async (req, res, next) => {
         isBestSeller,
         rating,
         reviewCount,
+        weightKg,
         ...parseJsonFields(req.body),
       },
       images

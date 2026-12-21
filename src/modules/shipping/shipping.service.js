@@ -14,10 +14,29 @@ const { shippingServiceabilityFallbackPolicy } = require('@config/env');
 const DELHIVERY_PICKUP_LOCATION_NAME = process.env.DELHIVERY_PICKUP_LOCATION_NAME;
 const DELHIVERY_SELLER_NAME = process.env.DELHIVERY_SELLER_NAME;
 
-// Fallback used when a product has no declared weight yet (Product model
-// doesn't carry a weight field today). Swap this out once that's added —
-// left as a constant here rather than touching the Product schema.
+const DELHIVERY_PICKUP_PINCODE = process.env.DELHIVERY_PICKUP_PINCODE;
+
+// Fallback per unit for products that don't have Product.weightKg set yet.
 const DEFAULT_ITEM_WEIGHT_KG = 0.5;
+
+// Total declared weight for an order, shared by shipment creation and the
+// cost estimate so both always agree. Uses each product's own weightKg, and
+// the 0.5 kg fallback only for products that have none; reports how many
+// units fell back so the admin can see when the estimate is a guess.
+function computeOrderWeight(orderItems) {
+  let totalWeightKg = 0;
+  let unitsUsingDefault = 0;
+  for (const item of orderItems || []) {
+    const unitWeight = item.product?.weightKg;
+    if (typeof unitWeight === 'number' && unitWeight > 0) {
+      totalWeightKg += unitWeight * item.quantity;
+    } else {
+      totalWeightKg += DEFAULT_ITEM_WEIGHT_KG * item.quantity;
+      unitsUsingDefault += item.quantity;
+    }
+  }
+  return { totalWeightKg, unitsUsingDefault };
+}
 
 // Maps Delhivery's raw shipment status strings (ShipmentData[0].Shipment.
 // Status.Status from the tracking API) to our internal ShipmentStatus
@@ -414,11 +433,7 @@ exports.createShipmentForOrder = async (orderId) => {
   const paymentMode = order.paymentStatus === 'cod_pending' ? 'COD' : 'PREPAID';
   const codAmount = paymentMode === 'COD' ? order.total : 0;
 
-  const totalWeightKg = order.orderItems.reduce(
-    (sum, item) =>
-      sum + (item.product?.weightKg || DEFAULT_ITEM_WEIGHT_KG) * item.quantity,
-    0
-  );
+  const { totalWeightKg } = computeOrderWeight(order.orderItems);
   const totalQuantity = order.orderItems.reduce(
     (sum, item) => sum + item.quantity,
     0
@@ -904,4 +919,82 @@ exports.getShipmentLabel = async (orderId) => {
   }
 
   return { labelUrl, trackingId: shipment.trackingId };
+};
+
+/**
+ * Estimate what Delhivery will charge to ship an order, before the shipment
+ * is created (Delhivery deducts this from the wallet the moment a shipment
+ * is manifested). Admin-only and read-only: nothing is booked.
+ *
+ * Uses exactly the weight createShipmentForOrder would declare. Delhivery
+ * re-weighs at its hub and bills on what it measures, so this is a quote,
+ * not the final bill. Resolves to
+ * `{ totalAmount, freight, codCharge, tax, chargedWeightGrams,
+ *    declaredWeightKg, unitsUsingDefaultWeight, paymentMode }`.
+ */
+exports.estimateShipmentCharge = async (orderId) => {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { orderItems: { include: { product: true } }, address: true },
+  });
+  if (!order) {
+    throw new CustomError('Order not found', 404);
+  }
+  if (!order.address?.pincode) {
+    throw new CustomError('This order has no delivery pincode to estimate for.', 400);
+  }
+  if (!DELHIVERY_PICKUP_PINCODE) {
+    throw new CustomError(
+      'Warehouse pincode is not configured (DELHIVERY_PICKUP_PINCODE).',
+      500
+    );
+  }
+
+  const paymentMode = order.paymentStatus === 'cod_pending' ? 'COD' : 'PREPAID';
+  const { totalWeightKg, unitsUsingDefault } = computeOrderWeight(
+    order.orderItems
+  );
+
+  let response;
+  try {
+    response = await delhiveryClient.getShippingCharges({
+      originPincode: DELHIVERY_PICKUP_PINCODE,
+      destinationPincode: order.address.pincode,
+      weightGrams: totalWeightKg * 1000,
+      paymentMode,
+      codAmount: order.total,
+    });
+  } catch (error) {
+    if (error.isTimeout || error.statusCode >= 500) {
+      throw new CustomError(
+        'Delhivery did not respond with a rate. Please try again in a moment.',
+        503
+      );
+    }
+    throw new CustomError(
+      `Could not get a rate from Delhivery: ${delhiveryErrorReason(error)}`,
+      502
+    );
+  }
+
+  const quote = Array.isArray(response) ? response[0] : response;
+  if (typeof quote?.total_amount !== 'number') {
+    throw new CustomError('Delhivery did not return a rate for this order.', 502);
+  }
+
+  const tax = Object.values(quote.tax_data || {}).reduce(
+    (sum, value) => sum + (Number(value) || 0),
+    0
+  );
+
+  return {
+    totalAmount: quote.total_amount,
+    freight: quote.charge_DL ?? null,
+    codCharge: quote.charge_COD ?? null,
+    tax: Math.round(tax * 100) / 100,
+    chargedWeightGrams: quote.charged_weight ?? null,
+    declaredWeightKg: Math.round(totalWeightKg * 1000) / 1000,
+    unitsUsingDefaultWeight: unitsUsingDefault,
+    paymentMode,
+  };
 };

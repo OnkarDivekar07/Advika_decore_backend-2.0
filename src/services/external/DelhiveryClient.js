@@ -277,6 +277,34 @@ exports.getPackingSlip = (waybill) =>
   );
 
 /**
+ * Quote what Delhivery would charge to deliver a parcel (freight + COD fee +
+ * GST), read-only: nothing is booked. Delhivery bills in weight slabs, and
+ * reports the slab it priced as `charged_weight`.
+ *
+ * Confirmed live for COD (Dec 2026: a 118 g COD parcel quoted ₹85.09, the
+ * exact amount Delhivery then deducted at manifest). `pt=Pre-paid` follows
+ * Delhivery's documentation and is not yet confirmed live.
+ */
+exports.getShippingCharges = ({
+  originPincode,
+  destinationPincode,
+  weightGrams,
+  paymentMode,
+  codAmount,
+}) => {
+  const params = new URLSearchParams({
+    md: 'S', // Surface, matching createShipment's shipping_mode
+    ss: 'Delivered',
+    o_pin: String(originPincode),
+    d_pin: String(destinationPincode),
+    cgm: String(Math.max(1, Math.round(weightGrams))),
+    pt: paymentMode === 'COD' ? 'COD' : 'Pre-paid',
+    cod: String(paymentMode === 'COD' ? codAmount || 0 : 0),
+  });
+  return delhiveryRequest(`/api/kinko/v1/invoice/charges/.json?${params}`);
+};
+
+/**
  * Verify the signature Delhivery sends on webhook calls, so we know a
  * status update actually came from Delhivery and not a spoofed request.
  * Same constant-time comparison pattern as payment.service.js's Razorpay

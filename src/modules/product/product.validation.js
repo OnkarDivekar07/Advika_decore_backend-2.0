@@ -295,6 +295,15 @@ exports.validateCreateProduct = [
     .isIn(VALID_UNITS)
     .withMessage(`unit must be one of ${VALID_UNITS.join(', ')}`),
 
+  // Packed weight of one unit in kg (see prisma/schema.prisma's Product.weightKg).
+  // Capped at 50 kg: anything heavier is a data-entry slip (grams typed as kg),
+  // not a truck part that ships by courier.
+  body('weightKg')
+    .optional()
+    .isFloat({ gt: 0, max: 50 })
+    .withMessage('weightKg must be a number greater than 0 and at most 50 (kilograms)')
+    .toFloat(),
+
   body('isBestSeller')
     .optional()
     .isBoolean()
@@ -391,6 +400,15 @@ exports.validateUpdateProduct = [
     .optional()
     .isIn(VALID_UNITS)
     .withMessage(`unit must be one of ${VALID_UNITS.join(', ')}`),
+
+  // Packed weight of one unit in kg (see prisma/schema.prisma's Product.weightKg).
+  // Capped at 50 kg: anything heavier is a data-entry slip (grams typed as kg),
+  // not a truck part that ships by courier.
+  body('weightKg')
+    .optional()
+    .isFloat({ gt: 0, max: 50 })
+    .withMessage('weightKg must be a number greater than 0 and at most 50 (kilograms)')
+    .toFloat(),
 
   body('isBestSeller')
     .optional()

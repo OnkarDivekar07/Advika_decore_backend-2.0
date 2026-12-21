@@ -190,6 +190,13 @@ model Product {
   // Feeds the "BEST SELLER" flag on the product page and landing's
   // best-sellers rail — set by admins/merchandising, not computed.
   isBestSeller  Boolean? @default(false)
+  // Packed shipping weight of ONE unit, in kilograms. Feeds the weight
+  // declared to Delhivery (shipping.service.js's computeOrderWeight) and the
+  // admin order page's shipping-cost estimate. Optional: products without it
+  // fall back to DEFAULT_ITEM_WEIGHT_KG (0.5 kg) per unit, which badly
+  // overstates multi-item orders of small parts (20 capsule lights were
+  // declared as 10 kg, Dec 2026).
+  weightKg      Float?
 
   // Relations
   carts      Cart[] // One product can be in many cart items

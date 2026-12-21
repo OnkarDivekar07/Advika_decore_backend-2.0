@@ -444,3 +444,47 @@ describe('DELETE /api/products/:id (admin only)', () => {
     expect(productService.deleteProduct).toHaveBeenCalledWith(VALID_PRODUCT_ID);
   });
 });
+
+describe('product weightKg (packed shipping weight per unit)', () => {
+  const validFields = {
+    name: 'Capsule light',
+    brand: 'Advika',
+    price: '7',
+    stock: '100',
+    description: 'Small capsule marker light.',
+    category: 'lights',
+    voltage: '24V',
+  };
+
+  it('passes a valid weight through to product creation as a number', async () => {
+    productService.queueProductCreation.mockResolvedValue({ id: 'job_w' });
+
+    const res = await request(app)
+      .post('/api/products')
+      .field({ ...validFields, weightKg: '0.012' })
+      .attach('images', Buffer.from('fake-image-bytes'), 'light.jpg');
+
+    expect(res.status).toBe(200);
+    expect(productService.queueProductCreation.mock.calls[0][0].weightKg).toBe(0.012);
+  });
+
+  it.each(['0', '-1', '51', 'heavy'])('422s weightKg=%p', async (weightKg) => {
+    const res = await request(app)
+      .patch(`/api/products/${VALID_PRODUCT_ID}`)
+      .send({ weightKg });
+
+    expect(res.status).toBe(422);
+    expect(productService.queueProductUpdate).not.toHaveBeenCalled();
+  });
+
+  it('accepts a weight-only update', async () => {
+    productService.queueProductUpdate.mockResolvedValue({ id: 'job_w2' });
+
+    const res = await request(app)
+      .patch(`/api/products/${VALID_PRODUCT_ID}`)
+      .send({ weightKg: '0.25' });
+
+    expect(res.status).toBe(200);
+    expect(productService.queueProductUpdate.mock.calls[0][1].weightKg).toBe(0.25);
+  });
+});

@@ -12,6 +12,7 @@ jest.mock('../../src/services/external/DelhiveryClient', () => ({
   verifyWebhookSignature: jest.fn(),
   createPickupRequest: jest.fn(),
   getPackingSlip: jest.fn(),
+  getShippingCharges: jest.fn(),
 }));
 
 const mockOrder = { findUnique: jest.fn(), update: jest.fn() };
@@ -1228,6 +1229,112 @@ describe('getShipmentLabel', () => {
 
     await expect(shippingService.getShipmentLabel('order_1')).rejects.toMatchObject({
       statusCode: 502,
+    });
+  });
+});
+
+describe('declared weight (Product.weightKg)', () => {
+  it("uses each product's own weight, and 0.5 kg per unit only where it's missing", async () => {
+    mockOrder.findUnique.mockResolvedValue({
+      ...baseOrder,
+      orderItems: [
+        { productId: 'p1', quantity: 20, price: 7, product: { name: 'Capsule light', weightKg: 0.01 } },
+        { productId: 'p2', quantity: 2, price: 50, product: { name: 'No weight yet' } },
+      ],
+    });
+    mockShipment.findUnique.mockResolvedValue(null);
+    delhiveryClient.createShipment.mockResolvedValue(createdPackage());
+    mockShipment.create.mockResolvedValue({ id: 's1', orderId: 'order_1', trackingId: 'AWB123' });
+    mockOrder.update.mockResolvedValue({});
+
+    await shippingService.createShipmentForOrder('order_1');
+
+    const { weight_kg: weightKg } = delhiveryClient.createShipment.mock.calls[0][0];
+    // 20 x 0.01 kg + 2 x 0.5 kg fallback
+    expect(weightKg).toBeCloseTo(1.2, 5);
+  });
+});
+
+describe('estimateShipmentCharge', () => {
+  const quote = {
+    total_amount: 85.09,
+    charge_DL: 30,
+    charge_COD: 40,
+    charged_weight: 500,
+    tax_data: { CGST: 7.545, SGST: 7.545, IGST: 0 },
+  };
+
+  it('quotes Delhivery with the same weight shipment creation would declare', async () => {
+    mockOrder.findUnique.mockResolvedValue({
+      ...baseOrder,
+      paymentStatus: 'cod_pending',
+      total: 189,
+      orderItems: [
+        { quantity: 20, product: { weightKg: 0.01 } },
+        { quantity: 1, product: {} },
+      ],
+    });
+    delhiveryClient.getShippingCharges.mockResolvedValue([quote]);
+
+    const result = await shippingService.estimateShipmentCharge('order_1');
+
+    expect(delhiveryClient.getShippingCharges).toHaveBeenCalledWith({
+      originPincode: '400001',
+      destinationPincode: '400001',
+      weightGrams: expect.closeTo(700, 5),
+      paymentMode: 'COD',
+      codAmount: 189,
+    });
+    expect(result).toEqual({
+      totalAmount: 85.09,
+      freight: 30,
+      codCharge: 40,
+      tax: 15.09,
+      chargedWeightGrams: 500,
+      declaredWeightKg: 0.7,
+      unitsUsingDefaultWeight: 1,
+      paymentMode: 'COD',
+    });
+  });
+
+  it('quotes a paid order as prepaid', async () => {
+    mockOrder.findUnique.mockResolvedValue(baseOrder);
+    delhiveryClient.getShippingCharges.mockResolvedValue([quote]);
+
+    const result = await shippingService.estimateShipmentCharge('order_1');
+
+    expect(delhiveryClient.getShippingCharges).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMode: 'PREPAID' })
+    );
+    expect(result.paymentMode).toBe('PREPAID');
+  });
+
+  it('404s for an unknown order without calling Delhivery', async () => {
+    mockOrder.findUnique.mockResolvedValue(null);
+
+    await expect(shippingService.estimateShipmentCharge('nope')).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(delhiveryClient.getShippingCharges).not.toHaveBeenCalled();
+  });
+
+  it('502s when Delhivery returns no rate', async () => {
+    mockOrder.findUnique.mockResolvedValue(baseOrder);
+    delhiveryClient.getShippingCharges.mockResolvedValue([]);
+
+    await expect(shippingService.estimateShipmentCharge('order_1')).rejects.toMatchObject({
+      statusCode: 502,
+    });
+  });
+
+  it('maps a Delhivery timeout to a retryable 503', async () => {
+    mockOrder.findUnique.mockResolvedValue(baseOrder);
+    const err = new Error('timed out');
+    err.isTimeout = true;
+    delhiveryClient.getShippingCharges.mockRejectedValue(err);
+
+    await expect(shippingService.estimateShipmentCharge('order_1')).rejects.toMatchObject({
+      statusCode: 503,
     });
   });
 });

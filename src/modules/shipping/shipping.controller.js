@@ -173,3 +173,18 @@ exports.getShipmentLabel = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.estimateShipmentCharge = async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+
+    const result = await shippingService.estimateShipmentCharge(orderId);
+
+    res.sendResponse({
+      message: 'Shipping charge estimated successfully',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

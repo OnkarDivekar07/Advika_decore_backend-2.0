@@ -294,3 +294,51 @@ describe('getPackingSlip', () => {
     expect(options.method).toBe('GET');
   });
 });
+
+describe('getShippingCharges', () => {
+  const parse = (url) => new URL(url).searchParams;
+
+  it('GETs the invoice-charges quote for a COD parcel', async () => {
+    mockFetch.mockResolvedValue(jsonResponse([{ total_amount: 85.09 }]));
+    const client = loadClient();
+
+    await client.getShippingCharges({
+      originPincode: '412219',
+      destinationPincode: '400001',
+      weightGrams: 499.6,
+      paymentMode: 'COD',
+      codAmount: 189,
+    });
+
+    const [url, options] = mockFetch.mock.calls[0];
+    expect(url).toContain('/api/kinko/v1/invoice/charges/.json?');
+    expect(options.method).toBe('GET');
+    const q = parse(url);
+    expect(Object.fromEntries(q)).toEqual({
+      md: 'S',
+      ss: 'Delivered',
+      o_pin: '412219',
+      d_pin: '400001',
+      cgm: '500',
+      pt: 'COD',
+      cod: '189',
+    });
+  });
+
+  it('sends a prepaid parcel as Pre-paid with no COD amount', async () => {
+    mockFetch.mockResolvedValue(jsonResponse([{ total_amount: 45 }]));
+    const client = loadClient();
+
+    await client.getShippingCharges({
+      originPincode: '412219',
+      destinationPincode: '400001',
+      weightGrams: 250,
+      paymentMode: 'PREPAID',
+      codAmount: 189,
+    });
+
+    const q = parse(mockFetch.mock.calls[0][0]);
+    expect(q.get('pt')).toBe('Pre-paid');
+    expect(q.get('cod')).toBe('0');
+  });
+});

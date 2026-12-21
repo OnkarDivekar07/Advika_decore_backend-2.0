@@ -10,6 +10,7 @@ const {
   delhiveryWebhook,
   schedulePickup,
   getShipmentLabel,
+  estimateShipmentCharge,
 } = require('./shipping.controller');
 
 const authenticate = require('@middlewares/authenticate');
@@ -118,6 +119,20 @@ router.get(
   validateOrderIdParam,
   validateRequest,
   getShipmentLabel
+);
+
+/**
+ * @route   GET /api/shipping/:orderId/estimate
+ * @desc    Read-only Delhivery rate quote for this order (freight + COD fee + GST),
+ *          using the same weight shipment creation would declare
+ * @access  Admin
+ */
+router.get(
+  '/:orderId/estimate',
+  authorizeAdminOnly,
+  validateOrderIdParam,
+  validateRequest,
+  estimateShipmentCharge
 );
 
 module.exports = router;
