@@ -114,6 +114,19 @@ async function syncOrderStatusFromShipment(orderId, shipmentStatus) {
       where: { id: orderId },
       data: { status: orderStatus },
     });
+
+    // A delivered COD parcel means the courier has collected the cash, so
+    // the order counts as paid from here on (admin revenue/analytics only
+    // sum paymentStatus 'paid'). Conditional on 'cod_pending' so a prepaid
+    // order is never touched, and a returned (RTO) COD order — never
+    // delivered, never paid — stays 'cod_pending'. The order is still
+    // recognisable as COD afterwards by its 'cod-' payment_order_id.
+    if (orderStatus === 'delivered') {
+      await prisma.order.updateMany({
+        where: { id: orderId, paymentStatus: 'cod_pending' },
+        data: { paymentStatus: 'paid' },
+      });
+    }
   } catch (error) {
     logger.warn(
       `[shipping] Failed to sync order ${orderId} status to '${orderStatus}': ${error.message}`
@@ -612,6 +625,18 @@ exports.trackOrderShipment = async (orderId, requestingUser) => {
   // ShipmentData[0].Shipment — see DelhiveryClient.trackShipment /
   // mapDelhiveryStatus's own header note on confidence level.
   const trackedShipment = tracking?.ShipmentData?.[0]?.Shipment;
+  return applyTrackingUpdate(shipment, trackedShipment, tracking);
+};
+
+/**
+ * Writes one Delhivery tracking result onto its Shipment and moves the
+ * Order along with it (delivered / returned / cancelled — and a delivered
+ * COD order to paid, see syncOrderStatusFromShipment). Shared by the
+ * on-demand GET /track (trackOrderShipment) and the background sweep
+ * (syncActiveShipments) so both apply exactly the same rules.
+ */
+async function applyTrackingUpdate(shipment, trackedShipment, tracking) {
+  const { orderId } = shipment;
   // Pattern 12 (carrier failure-mode audit): mapDelhiveryStatus's own
   // "unrecognized -> CREATED" fallback is fine for a genuinely unexpected
   // status string, but a poll that came back with NO status at all
@@ -642,9 +667,65 @@ exports.trackOrderShipment = async (orderId, requestingUser) => {
     },
   });
 
-  await syncOrderStatusFromShipment(order.id, status);
+  await syncOrderStatusFromShipment(orderId, status);
 
   return updated;
+}
+
+// Delhivery documents up to 50 waybills per tracking call.
+const TRACKING_BATCH_SIZE = 50;
+
+/**
+ * Background tracking sweep (jobs/workers/shipmentTrackingWorker.js, run a
+ * few times a day). Without it an order only moved to delivered — and a COD
+ * order only to paid — when someone happened to open its tracking page,
+ * since Delhivery's push webhook isn't enabled for this account. Checks
+ * every shipment that has a waybill and isn't final yet, in batches, and
+ * applies the same update GET /track does. One failing batch is logged and
+ * skipped (it's retried next sweep) rather than stopping the rest.
+ *
+ * @returns {Promise<{ checked: number, updated: number, delivered: number, failedBatches: number }>}
+ */
+exports.syncActiveShipments = async () => {
+  const active = await prisma.shipment.findMany({
+    where: { status: { notIn: TERMINAL_SHIPMENT_STATUSES } },
+  });
+  const trackable = active.filter((s) => s.trackingId);
+  const results = { checked: trackable.length, updated: 0, delivered: 0, failedBatches: 0 };
+
+  for (let i = 0; i < trackable.length; i += TRACKING_BATCH_SIZE) {
+    const batch = trackable.slice(i, i + TRACKING_BATCH_SIZE);
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const tracking = await delhiveryClient.trackShipments(batch.map((s) => s.trackingId));
+      const byAwb = new Map(
+        (tracking?.ShipmentData || [])
+          .map((entry) => entry?.Shipment)
+          .filter((s) => s?.AWB)
+          .map((s) => [String(s.AWB), s])
+      );
+
+      for (const shipment of batch) {
+        const trackedShipment = byAwb.get(String(shipment.trackingId));
+        // Nothing reported for this waybill: leave it untouched rather than
+        // bumping lastSyncedAt as if we'd heard something.
+        if (!trackedShipment) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const updated = await applyTrackingUpdate(shipment, trackedShipment, {
+          ShipmentData: [{ Shipment: trackedShipment }],
+        });
+        if (updated.status !== shipment.status) results.updated += 1;
+        if (updated.status === 'DELIVERED' && shipment.status !== 'DELIVERED') {
+          results.delivered += 1;
+        }
+      }
+    } catch (error) {
+      results.failedBatches += 1;
+      logger.warn(`[shipping] Tracking sweep batch failed: ${error.message}`);
+    }
+  }
+
+  return results;
 };
 
 /**

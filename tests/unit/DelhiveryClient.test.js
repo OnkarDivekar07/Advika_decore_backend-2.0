@@ -183,6 +183,20 @@ describe('trackShipment', () => {
   });
 });
 
+describe('trackShipments', () => {
+  it('asks for several waybills in one comma-separated call', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ ShipmentData: [] }));
+    const client = loadClient();
+
+    await client.trackShipments(['AWB1', 'AWB2']);
+
+    const [url, options] = mockFetch.mock.calls[0];
+    expect(url).toContain('/api/v1/packages/json/');
+    expect(url).toContain('waybill=AWB1,AWB2');
+    expect(options.method).toBe('GET');
+  });
+});
+
 describe('cancelShipment', () => {
   it('POSTs PLAIN form fields (no data= wrapper) to /api/p/edit', async () => {
     mockFetch.mockResolvedValue(

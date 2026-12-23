@@ -7,6 +7,7 @@ jest.mock('../../src/services/external/DelhiveryClient', () => ({
   checkServiceability: jest.fn(),
   createShipment: jest.fn(),
   trackShipment: jest.fn(),
+  trackShipments: jest.fn(),
   cancelShipment: jest.fn(),
   updateShipment: jest.fn(),
   verifyWebhookSignature: jest.fn(),
@@ -15,9 +16,10 @@ jest.mock('../../src/services/external/DelhiveryClient', () => ({
   getShippingCharges: jest.fn(),
 }));
 
-const mockOrder = { findUnique: jest.fn(), update: jest.fn() };
+const mockOrder = { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() };
 const mockShipment = {
   findUnique: jest.fn(),
+  findMany: jest.fn(),
   create: jest.fn(),
   update: jest.fn(),
 };
@@ -256,7 +258,7 @@ describe('checkDeliveryEligibility — SHIPPING_SERVICEABILITY_FALLBACK_POLICY=f
       verifyWebhookSignature: jest.fn(),
     }));
     jest.doMock('@config/prisma', () => ({
-      order: { findUnique: jest.fn(), update: jest.fn() },
+      order: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
       shipment: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     }));
 
@@ -1073,6 +1075,39 @@ describe('handleDelhiveryWebhookEvent', () => {
     });
   });
 
+  it('marks a COD order paid once it is delivered (and only a COD order)', async () => {
+    mockShipment.findUnique.mockResolvedValue({
+      orderId: 'order_1',
+      trackingId: 'AWB123',
+      status: 'OUT_FOR_DELIVERY',
+    });
+    mockShipment.update.mockResolvedValue({ orderId: 'order_1', status: 'DELIVERED' });
+
+    await shippingService.handleDelhiveryWebhookEvent({
+      AWB: 'AWB123',
+      Status: { Status: 'Delivered' },
+    });
+
+    // Conditional on cod_pending: a prepaid order already 'paid' (or
+    // 'refunded') matches nothing and is left alone.
+    expect(mockOrder.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order_1', paymentStatus: 'cod_pending' },
+      data: { paymentStatus: 'paid' },
+    });
+  });
+
+  it('does not mark a returned (RTO) COD order paid', async () => {
+    mockShipment.findUnique.mockResolvedValue({ orderId: 'order_1', trackingId: 'AWB123' });
+    mockShipment.update.mockResolvedValue({ orderId: 'order_1', status: 'RTO_DELIVERED' });
+
+    await shippingService.handleDelhiveryWebhookEvent({
+      AWB: 'AWB123',
+      Status: { Status: 'RTO Delivered' },
+    });
+
+    expect(mockOrder.updateMany).not.toHaveBeenCalled();
+  });
+
   it('maps an RTO Delivered event to a returned order', async () => {
     mockShipment.findUnique.mockResolvedValue({
       orderId: 'order_1',
@@ -1336,5 +1371,93 @@ describe('estimateShipmentCharge', () => {
     await expect(shippingService.estimateShipmentCharge('order_1')).rejects.toMatchObject({
       statusCode: 503,
     });
+  });
+});
+
+describe('syncActiveShipments (background tracking sweep)', () => {
+  const tracked = (awb, status) => ({ Shipment: { AWB: awb, Status: { Status: status } } });
+
+  beforeEach(() => {
+    mockShipment.update.mockImplementation(({ where, data }) =>
+      Promise.resolve({ orderId: where.orderId, ...data })
+    );
+  });
+
+  it('only asks Delhivery about non-final shipments that have a waybill, in one batch', async () => {
+    mockShipment.findMany.mockResolvedValue([
+      { orderId: 'o1', trackingId: 'AWB1', status: 'IN_TRANSIT' },
+      { orderId: 'o2', trackingId: null, status: 'CREATED' },
+    ]);
+    delhiveryClient.trackShipments.mockResolvedValue({ ShipmentData: [] });
+
+    await shippingService.syncActiveShipments();
+
+    expect(mockShipment.findMany).toHaveBeenCalledWith({
+      where: { status: { notIn: ['DELIVERED', 'RTO_DELIVERED', 'CANCELLED'] } },
+    });
+    expect(delhiveryClient.trackShipments).toHaveBeenCalledTimes(1);
+    expect(delhiveryClient.trackShipments).toHaveBeenCalledWith(['AWB1']);
+  });
+
+  it('matches results by waybill, marks a delivered COD order paid, and counts what changed', async () => {
+    mockShipment.findMany.mockResolvedValue([
+      { orderId: 'o1', trackingId: 'AWB1', status: 'OUT_FOR_DELIVERY' },
+      { orderId: 'o2', trackingId: 'AWB2', status: 'IN_TRANSIT' },
+      { orderId: 'o3', trackingId: 'AWB3', status: 'IN_TRANSIT' },
+    ]);
+    // Out of request order, and nothing reported for AWB3.
+    delhiveryClient.trackShipments.mockResolvedValue({
+      ShipmentData: [tracked('AWB2', 'In Transit'), tracked('AWB1', 'Delivered')],
+    });
+
+    const results = await shippingService.syncActiveShipments();
+
+    expect(results).toEqual({ checked: 3, updated: 1, delivered: 1, failedBatches: 0 });
+    expect(mockShipment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { orderId: 'o1' },
+        data: expect.objectContaining({ status: 'DELIVERED' }),
+      })
+    );
+    expect(mockOrder.update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: { status: 'delivered' },
+    });
+    expect(mockOrder.updateMany).toHaveBeenCalledWith({
+      where: { id: 'o1', paymentStatus: 'cod_pending' },
+      data: { paymentStatus: 'paid' },
+    });
+    // AWB3 got no answer: left untouched.
+    expect(mockShipment.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { orderId: 'o3' } })
+    );
+  });
+
+  it('splits more than 50 waybills into batches and keeps going when one batch fails', async () => {
+    const shipments = Array.from({ length: 60 }, (_, i) => ({
+      orderId: `o${i}`,
+      trackingId: `AWB${i}`,
+      status: 'IN_TRANSIT',
+    }));
+    mockShipment.findMany.mockResolvedValue(shipments);
+    delhiveryClient.trackShipments
+      .mockRejectedValueOnce(new Error('Delhivery timeout'))
+      .mockResolvedValueOnce({ ShipmentData: [tracked('AWB55', 'Delivered')] });
+
+    const results = await shippingService.syncActiveShipments();
+
+    expect(delhiveryClient.trackShipments).toHaveBeenCalledTimes(2);
+    expect(delhiveryClient.trackShipments.mock.calls[0][0]).toHaveLength(50);
+    expect(delhiveryClient.trackShipments.mock.calls[1][0]).toHaveLength(10);
+    expect(results).toEqual({ checked: 60, updated: 1, delivered: 1, failedBatches: 1 });
+  });
+
+  it('does nothing when there are no active shipments', async () => {
+    mockShipment.findMany.mockResolvedValue([]);
+
+    const results = await shippingService.syncActiveShipments();
+
+    expect(results).toEqual({ checked: 0, updated: 0, delivered: 0, failedBatches: 0 });
+    expect(delhiveryClient.trackShipments).not.toHaveBeenCalled();
   });
 });

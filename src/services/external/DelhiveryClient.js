@@ -200,6 +200,18 @@ exports.trackShipment = (waybill) =>
   );
 
 /**
+ * Track several waybills in one call (comma-separated — confirmed live,
+ * Dec 2026). Same response shape as trackShipment, one ShipmentData entry
+ * per waybill found; entries are NOT guaranteed to come back in request
+ * order, so callers must match them by Shipment.AWB. Used by the
+ * background tracking sweep (shipping.service.js's syncActiveShipments).
+ */
+exports.trackShipments = (waybills) =>
+  delhiveryRequest(
+    `/api/v1/packages/json/?waybill=${waybills.map(encodeURIComponent).join(',')}&verbose=2`
+  );
+
+/**
  * Cancel a shipment before it's out for delivery. Delhivery's "edit"
  * endpoint doubles as the cancellation call — unlike createShipment, this
  * one takes plain form fields directly (no `data=` JSON wrapper).

@@ -7,12 +7,14 @@ const notificationWorker = require('./workers/notificationWorker');
 const paymentReconciliationWorker = require('./workers/paymentReconciliationWorker');
 const fulfillmentReconciliationWorker = require('./workers/fulfillmentReconciliationWorker');
 const refundReconciliationWorker = require('./workers/refundReconciliationWorker');
+const shipmentTrackingWorker = require('./workers/shipmentTrackingWorker');
 const imageQueue = require('./queues/imageQueue');
 const clearCartQueue = require('./queues/clearCartQueue');
 const notificationQueue = require('./queues/notificationQueue');
 const paymentReconciliationQueue = require('./queues/paymentReconciliationQueue');
 const fulfillmentReconciliationQueue = require('./queues/fulfillmentReconciliationQueue');
 const refundReconciliationQueue = require('./queues/refundReconciliationQueue');
+const shipmentTrackingQueue = require('./queues/shipmentTrackingQueue');
 
 const workers = [
   imageWorker,
@@ -21,6 +23,7 @@ const workers = [
   paymentReconciliationWorker,
   fulfillmentReconciliationWorker,
   refundReconciliationWorker,
+  shipmentTrackingWorker,
 ];
 const queues = [
   imageQueue,
@@ -29,6 +32,7 @@ const queues = [
   paymentReconciliationQueue,
   fulfillmentReconciliationQueue,
   refundReconciliationQueue,
+  shipmentTrackingQueue,
 ];
 
 // How often the stale-payment-attempt sweep (paymentReconciliationWorker)
@@ -57,6 +61,14 @@ const FULFILLMENT_RECONCILIATION_INTERVAL_MS =
 // FULFILLMENT_RECONCILIATION_INTERVAL_MS is.
 const REFUND_RECONCILIATION_INTERVAL_MS =
   Number(process.env.REFUND_RECONCILIATION_INTERVAL_MS) || 2 * 60 * 1000;
+
+// How often the background Delhivery tracking sweep
+// (shipmentTrackingWorker -> shipping.service.js's syncActiveShipments)
+// runs. Every 4 hours by default: a delivered order (and a delivered COD
+// order's 'paid' status) shows up within a few hours without polling
+// Delhivery needlessly. Env-overridable like the sweeps above.
+const SHIPMENT_TRACKING_INTERVAL_MS =
+  Number(process.env.SHIPMENT_TRACKING_INTERVAL_MS) || 4 * 60 * 60 * 1000;
 
 // Registers one repeatable sweep, logging (not throwing) if it fails —
 // discovered live, the hard way: every one of these `.add()` calls used to
@@ -101,6 +113,7 @@ module.exports = async () => {
     registerSweep('payment-reconciliation', paymentReconciliationQueue, PAYMENT_RECONCILIATION_INTERVAL_MS),
     registerSweep('fulfillment-reconciliation', fulfillmentReconciliationQueue, FULFILLMENT_RECONCILIATION_INTERVAL_MS),
     registerSweep('refund-reconciliation', refundReconciliationQueue, REFUND_RECONCILIATION_INTERVAL_MS),
+    registerSweep('shipment-tracking', shipmentTrackingQueue, SHIPMENT_TRACKING_INTERVAL_MS),
   ]);
 
   logger.info('Workers initialized');
