@@ -24,6 +24,11 @@ const env = require('@config/env');
 
 const FREE_DELIVERY_THRESHOLD = env.freeDeliveryThreshold;
 const DELIVERY_CHARGE = env.deliveryCharge;
+// Flat charge added to every Cash-on-Delivery order (never to an online
+// payment). Applied once, when the COD order is placed — see
+// payment.service.js handleCODOrder — because the draft order (and its
+// total) is built before the customer has picked a payment method.
+const COD_FEE = env.codFee;
 
 /**
  * @param {number} subtotal - sum of (price * quantity) across order/cart items
@@ -62,6 +67,7 @@ const calculateDiscount = (subtotal, couponCode) => {
 module.exports = {
   FREE_DELIVERY_THRESHOLD,
   DELIVERY_CHARGE,
+  COD_FEE,
   calculateDeliveryCharge,
   calculateDiscount,
 };

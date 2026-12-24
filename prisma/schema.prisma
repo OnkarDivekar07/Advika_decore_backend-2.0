@@ -231,6 +231,10 @@ model Order {
   // src/constants/pricing.js for how they're derived.
   subtotal            Float?
   deliveryCharge      Float?
+  // Flat Cash-on-Delivery charge (COD_FEE, src/constants/pricing.js). Set
+  // only when a COD order is placed — and then already included in `total`
+  // — so online orders and older orders simply have no value here.
+  codFee              Float?
   // Discount/coupon placeholder architecture: both fields are optional so
   // existing orders (predating this) keep working unchanged. `discount` is
   // always 0 today (see calculateDiscount in src/constants/pricing.js — no

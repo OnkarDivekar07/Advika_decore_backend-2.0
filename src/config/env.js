@@ -68,6 +68,11 @@ if (missing.length > 0) {
 // shipping.service.js's getDeliveryConfig) move together automatically.
 const DEFAULT_FREE_DELIVERY_THRESHOLD = 499;
 const DEFAULT_DELIVERY_CHARGE = 49;
+// Flat Cash-on-Delivery charge, added to every COD order (on top of the
+// delivery charge, even when delivery is free) at the moment the customer
+// places it — see payment.service.js handleCODOrder. Online payment never
+// pays it. Override with the COD_FEE env var.
+const DEFAULT_COD_FEE = 40;
 
 function parseNonNegativeNumber(raw, fallback, name) {
   if (raw === undefined || raw === '') return fallback;
@@ -87,6 +92,11 @@ const deliveryCharge = parseNonNegativeNumber(
   process.env.DELIVERY_CHARGE,
   DEFAULT_DELIVERY_CHARGE,
   'DELIVERY_CHARGE'
+);
+const codFee = parseNonNegativeNumber(
+  process.env.COD_FEE,
+  DEFAULT_COD_FEE,
+  'COD_FEE'
 );
 
 // --- Shipping-check fallback policy (optional) ------------------------------
@@ -162,6 +172,7 @@ module.exports = {
   nodeEnv: process.env.NODE_ENV || 'development',
   freeDeliveryThreshold,
   deliveryCharge,
+  codFee,
   shippingServiceabilityFallbackPolicy,
   paymentAttemptTimeoutMinutes,
   // Add more as needed

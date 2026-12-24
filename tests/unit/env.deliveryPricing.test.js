@@ -31,6 +31,16 @@ describe('delivery pricing env config', () => {
     expect(env.deliveryCharge).toBe(49);
   });
 
+  it('defaults the COD charge to 40 and honors a COD_FEE override', () => {
+    delete process.env.COD_FEE;
+    expect(loadEnvWith({}).codFee).toBe(40);
+    expect(loadEnvWith({ COD_FEE: '25' }).codFee).toBe(25);
+  });
+
+  it('rejects an invalid COD_FEE at startup', () => {
+    expect(() => loadEnvWith({ COD_FEE: '-5' })).toThrow(/COD_FEE/);
+  });
+
   it('honors valid overrides from the environment', () => {
     const env = loadEnvWith({
       FREE_DELIVERY_THRESHOLD: '999',

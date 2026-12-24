@@ -1061,6 +1061,7 @@ describe('payment.service', () => {
         userId: 'user_1',
         addressId: 'addr_1',
         status: 'draft',
+        total: 58,
         orderItems: [{ productId: 'p1', quantity: 1 }],
       });
       inventoryService.decrementStockForOrder.mockResolvedValue([]);
@@ -1090,6 +1091,9 @@ describe('payment.service', () => {
       expect(mockOrder.update).toHaveBeenCalledWith({
         where: { id: 'order_1' },
         data: {
+          // ₹58 draft total (₹9 item + ₹49 delivery) + the flat ₹40 COD charge.
+          codFee: 40,
+          total: 98,
           paymentStatus: 'cod_pending',
           status: 'confirmed',
           payment_order_id: 'cod-order_1',

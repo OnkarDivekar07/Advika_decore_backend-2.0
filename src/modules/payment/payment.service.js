@@ -6,6 +6,7 @@ const inventoryService = require('@modules/inventory/inventory.service');
 const orderService = require('@modules/order/order.service');
 const cartQueue = require('../../jobs/queues/clearCartQueue');
 const notificationQueue = require('../../jobs/queues/notificationQueue');
+const { COD_FEE } = require('@constants/pricing');
 const {
   PAYMENT_ATTEMPT_TIMEOUT_MS,
   RECONCILABLE_PAYMENT_STATUSES,
@@ -732,10 +733,18 @@ exports.handleCODOrder = async (orderId, userId) => {
     // the check above and this decrement).
     await inventoryService.decrementStockForOrder(order.orderItems, tx);
 
-    // 4. Update the order with COD details
+    // 4. Update the order with COD details. The flat COD charge is added
+    // here — the only point the backend knows the customer chose COD (the
+    // draft order and its total are built before a payment method is
+    // picked). `total` is what Delhivery collects at the door
+    // (shipping.service.js codAmount) and what the confirmation SMS shows,
+    // so both pick the charge up with no further change. Online payments
+    // never pass through here, so they never pay it.
     const updatedOrder = await tx.order.update({
       where: { id: orderId },
       data: {
+        codFee: COD_FEE,
+        total: order.total + COD_FEE,
         paymentStatus: 'cod_pending',
         status: 'confirmed',
         payment_order_id: `cod-${orderId}`,

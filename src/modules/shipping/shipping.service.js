@@ -6,6 +6,7 @@ const inventoryService = require('@modules/inventory/inventory.service');
 const {
   FREE_DELIVERY_THRESHOLD,
   DELIVERY_CHARGE,
+  COD_FEE,
   calculateDeliveryCharge,
 } = require('@constants/pricing');
 const { isValidIndianPincodeFormat } = require('@constants/pincode');
@@ -147,6 +148,7 @@ async function syncOrderStatusFromShipment(orderId, shipmentStatus) {
 exports.getDeliveryConfig = () => ({
   freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
   deliveryCharge: DELIVERY_CHARGE,
+  codFee: COD_FEE,
 });
 
 // Optionally folds the delivery-charge/free-delivery side of the

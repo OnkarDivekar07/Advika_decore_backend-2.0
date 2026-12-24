@@ -80,11 +80,13 @@ describe('getDeliveryConfig', () => {
     const {
       FREE_DELIVERY_THRESHOLD,
       DELIVERY_CHARGE,
+      COD_FEE,
     } = require('@constants/pricing');
 
     expect(shippingService.getDeliveryConfig()).toEqual({
       freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
       deliveryCharge: DELIVERY_CHARGE,
+      codFee: COD_FEE,
     });
   });
 });
