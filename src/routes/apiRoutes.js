@@ -19,6 +19,7 @@ const ROUTES = {
 
 // Mount active routes
 router.use('/cart', ROUTES.cart);
+router.use('/admin/pricing', require('@modules/pricing').routes);
 router.use('/admin', ROUTES.admin);
 router.use('/otp', ROUTES.otp);
 router.use('/user', ROUTES.user);
