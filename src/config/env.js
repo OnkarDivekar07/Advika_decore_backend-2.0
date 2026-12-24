@@ -66,7 +66,7 @@ if (missing.length > 0) {
 // src/constants/pricing.js) and what the frontend shows before checkout
 // (fetched live from GET /api/shipping/delivery-config — see
 // shipping.service.js's getDeliveryConfig) move together automatically.
-const DEFAULT_FREE_DELIVERY_THRESHOLD = 600;
+const DEFAULT_FREE_DELIVERY_THRESHOLD = 499;
 const DEFAULT_DELIVERY_CHARGE = 49;
 
 function parseNonNegativeNumber(raw, fallback, name) {

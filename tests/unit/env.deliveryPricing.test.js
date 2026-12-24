@@ -21,13 +21,13 @@ afterEach(() => {
 });
 
 describe('delivery pricing env config', () => {
-  it('defaults to 600 / 49 when unset', () => {
+  it('defaults to 499 / 49 when unset', () => {
     delete process.env.FREE_DELIVERY_THRESHOLD;
     delete process.env.DELIVERY_CHARGE;
 
     const env = loadEnvWith({});
 
-    expect(env.freeDeliveryThreshold).toBe(600);
+    expect(env.freeDeliveryThreshold).toBe(499);
     expect(env.deliveryCharge).toBe(49);
   });
 
