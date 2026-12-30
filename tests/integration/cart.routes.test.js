@@ -372,8 +372,9 @@ describe('POST /api/cart', () => {
     expect(res.status).toBe(200);
     expect(res.body.meta.summary).toEqual({
       subtotal: 398,
-      deliveryCharge: 49,
-      total: 447,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 398,
     });
   });
 
@@ -533,10 +534,11 @@ describe('PUT /api/cart', () => {
       .send({ productId: 'prod_1', quantity: 3 });
 
     expect(res.status).toBe(200);
-    // subtotal = 3*199 + 1*100 = 697 -> clears the ₹600 free-delivery threshold
+    // subtotal = 3*199 + 1*100 = 697. Delivery (Speed Post) is added at checkout, not in the cart.
     expect(res.body.meta.summary).toEqual({
       subtotal: 697,
       deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
       total: 697,
     });
   });
@@ -595,8 +597,9 @@ describe('DELETE /api/cart', () => {
     expect(res.status).toBe(200);
     expect(res.body.meta.summary).toEqual({
       subtotal: 100,
-      deliveryCharge: 49,
-      total: 149,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 100,
     });
   });
 });
@@ -662,8 +665,9 @@ describe('GET /api/cart — summary meta', () => {
     expect(res.status).toBe(200);
     expect(res.body.meta.summary).toEqual({
       subtotal: 398,
-      deliveryCharge: 49,
-      total: 447,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 398,
     });
   });
 
@@ -688,8 +692,9 @@ describe('GET /api/cart — summary meta', () => {
     expect(res.body.data[0].quantity).toBe(2);
     expect(res.body.meta.summary).toEqual({
       subtotal: 398,
-      deliveryCharge: 49,
-      total: 447,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 398,
     });
   });
 });
@@ -747,8 +752,9 @@ describe('pricing fields in the request body can never override the server-compu
     // ₹0 delivery / ₹1 total the request body tried to claim.
     expect(res.body.meta.summary).toEqual({
       subtotal: 199,
-      deliveryCharge: 49,
-      total: 248,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 199,
     });
   });
 
@@ -783,8 +789,9 @@ describe('pricing fields in the request body can never override the server-compu
     });
     expect(res.body.meta.summary).toEqual({
       subtotal: 199,
-      deliveryCharge: 49,
-      total: 248,
+      deliveryCharge: 0,
+      deliveryChargedAtCheckout: true,
+      total: 199,
     });
   });
 });

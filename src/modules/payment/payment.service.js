@@ -157,7 +157,11 @@ const runFulfillment = async (order, { decrementStock = true } = {}) => {
     // notification the customer already received is, at worst, a harmless
     // duplicate — not a reason to add per-step idempotency tracking on top
     // of the one step (stock) that actually needs it.
-    await cartQueue.add('clear-cart', { userId: order.userId });
+    // A Buy Now order was built without the cart (order.isBuyNow), so the
+    // customer's cart is left exactly as it was — like Flipkart's Buy Now.
+    if (!order.isBuyNow) {
+      await cartQueue.add('clear-cart', { userId: order.userId });
+    }
     await notificationQueue.add('order-confirmation', { orderId: order.id });
 
     // An oversold order can never resolve to 'completed' — the underlying

@@ -76,16 +76,17 @@ beforeEach(() => {
 });
 
 describe('getDeliveryConfig', () => {
-  it('mirrors the configured pricing constants', () => {
-    const {
-      FREE_DELIVERY_THRESHOLD,
-      DELIVERY_CHARGE,
-      COD_FEE,
-    } = require('@constants/pricing');
+  it('reports Speed Post priced at checkout — no flat charge, no free-delivery threshold', () => {
+    const { COD_FEE } = require('@constants/pricing');
+    const { codEnabled } = require('@config/env');
 
     expect(shippingService.getDeliveryConfig()).toEqual({
-      freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-      deliveryCharge: DELIVERY_CHARGE,
+      deliveryMethod: 'speed_post',
+      deliveryChargedAtCheckout: true,
+      gstIncludedInDelivery: true,
+      freeDeliveryThreshold: null,
+      deliveryCharge: null,
+      codEnabled,
       codFee: COD_FEE,
     });
   });
@@ -387,41 +388,27 @@ describe('checkServiceability — normalized pricing contract (subtotal)', () =>
     expect(result).not.toHaveProperty('freeDeliveryEligible');
   });
 
-  it('folds in the delivery-charge/free-delivery fields for a given subtotal, using the same rule as order/cart totals', async () => {
-    const {
-      FREE_DELIVERY_THRESHOLD,
-      DELIVERY_CHARGE,
-    } = require('@constants/pricing');
+  it('with a subtotal, says delivery is priced at checkout instead of quoting a flat charge', async () => {
     delhiveryClient.checkServiceability.mockResolvedValue({
       serviceable: true,
       recognized: true,
       codAvailable: true,
     });
 
-    const belowThreshold = await shippingService.checkServiceability({
+    const result = await shippingService.checkServiceability({
       destinationPincode: '400001',
-      subtotal: FREE_DELIVERY_THRESHOLD - 1,
+      subtotal: 100,
     });
-    expect(belowThreshold).toMatchObject({
-      deliveryCharge: DELIVERY_CHARGE,
-      freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-      freeDeliveryEligible: false,
+    expect(result).toMatchObject({
+      serviceable: true,
+      deliveryCharge: null,
+      deliveryChargedAtCheckout: true,
     });
-
-    const atThreshold = await shippingService.checkServiceability({
-      destinationPincode: '400001',
-      subtotal: FREE_DELIVERY_THRESHOLD,
-    });
-    expect(atThreshold).toMatchObject({
-      deliveryCharge: 0,
-      freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-      freeDeliveryEligible: true,
-    });
+    expect(result).not.toHaveProperty('freeDeliveryThreshold');
+    expect(result).not.toHaveProperty('freeDeliveryEligible');
   });
 
-  it('also prices an INVALID_FORMAT/unserviceable result rather than only the happy path', async () => {
-    const { DELIVERY_CHARGE } = require('@constants/pricing');
-
+  it('does the same for an INVALID_FORMAT/unserviceable result', async () => {
     const result = await shippingService.checkServiceability({
       destinationPincode: 'bad',
       subtotal: 0,
@@ -430,8 +417,8 @@ describe('checkServiceability — normalized pricing contract (subtotal)', () =>
     expect(result).toMatchObject({
       serviceable: false,
       reason: 'INVALID_FORMAT',
-      deliveryCharge: DELIVERY_CHARGE,
-      freeDeliveryEligible: false,
+      deliveryCharge: null,
+      deliveryChargedAtCheckout: true,
     });
   });
 });

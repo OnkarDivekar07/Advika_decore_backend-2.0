@@ -15,8 +15,8 @@ describe('speedPost — weight', () => {
   it('sums weightKg × quantity in grams', () => {
     expect(computeWeightGrams([item(0.25, 2), item(1.2)])).toBe(1700);
   });
-  it('uses 0.5 kg per unit when a product has no weight set', () => {
-    expect(computeWeightGrams([{ quantity: 3, product: {} }])).toBe(1500);
+  it('uses 50 g per unit when a product has no weight set', () => {
+    expect(computeWeightGrams([{ quantity: 3, product: {} }])).toBe(150);
   });
   it('does not let float noise cross a slab boundary', () => {
     expect(computeWeightGrams([item(0.1), item(0.2), item(0.2)])).toBe(500);

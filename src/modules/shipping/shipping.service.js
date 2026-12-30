@@ -3,14 +3,9 @@ const logger = require('@config/logger');
 const CustomError = require('@utils/customError');
 const delhiveryClient = require('../../services/external/DelhiveryClient');
 const inventoryService = require('@modules/inventory/inventory.service');
-const {
-  FREE_DELIVERY_THRESHOLD,
-  DELIVERY_CHARGE,
-  COD_FEE,
-  calculateDeliveryCharge,
-} = require('@constants/pricing');
+const { COD_FEE } = require('@constants/pricing');
 const { isValidIndianPincodeFormat } = require('@constants/pincode');
-const { shippingServiceabilityFallbackPolicy } = require('@config/env');
+const { shippingServiceabilityFallbackPolicy, codEnabled } = require('@config/env');
 
 const DELHIVERY_PICKUP_LOCATION_NAME = process.env.DELHIVERY_PICKUP_LOCATION_NAME;
 const DELHIVERY_SELLER_NAME = process.env.DELHIVERY_SELLER_NAME;
@@ -145,9 +140,19 @@ async function syncOrderStatusFromShipment(orderId, shipmentStatus) {
  * a second copy of them, so a config change (env var edit) is reflected
  * here automatically with nothing else to keep in sync.
  */
+//
+// Delivery is the India Post Speed Post charge for the order's weight and
+// delivery pincode, GST included, calculated only when the draft order is
+// built at checkout (src/constants/speedPost.js via order.service.js). There
+// is no flat charge and no free-delivery threshold any more, so those are
+// reported as null rather than a number that is never actually charged.
 exports.getDeliveryConfig = () => ({
-  freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-  deliveryCharge: DELIVERY_CHARGE,
+  deliveryMethod: 'speed_post',
+  deliveryChargedAtCheckout: true,
+  gstIncludedInDelivery: true,
+  freeDeliveryThreshold: null,
+  deliveryCharge: null,
+  codEnabled,
   codFee: COD_FEE,
 });
 
@@ -167,12 +172,13 @@ function withPricing(base, subtotal) {
   ) {
     return base;
   }
-  const deliveryCharge = calculateDeliveryCharge(subtotal);
+  // Delivery is priced only at checkout (Speed Post, by weight + pincode —
+  // see getDeliveryConfig above), never from a subtotal, so a pincode check
+  // just says so rather than quoting a flat charge that isn't applied.
   return {
     ...base,
-    deliveryCharge,
-    freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-    freeDeliveryEligible: deliveryCharge === 0,
+    deliveryCharge: null,
+    deliveryChargedAtCheckout: true,
   };
 }
 

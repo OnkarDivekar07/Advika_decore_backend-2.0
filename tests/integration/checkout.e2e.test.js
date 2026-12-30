@@ -389,10 +389,10 @@ describe('checkout flow — Cash on Delivery', () => {
       .set('x-user-id', 'user_1')
       .send({ selectedAddressId: address.id });
     expect(draftRes.status).toBe(201);
-    // 500 * 2 + Speed Post delivery: 2 × 0.5 kg (default weight) = 1 kg
-    // within Maharashtra → ₹101 + 18% GST → ₹120 (src/constants/speedPost.js)
-    expect(draftRes.body.data.deliveryCharge).toBe(120);
-    expect(draftRes.body.data.total).toBe(1120);
+    // 500 * 2 + Speed Post delivery: 2 × 50 g (default weight) = 100 g
+    // within Maharashtra → ₹76 + 18% GST → ₹90 (src/constants/speedPost.js)
+    expect(draftRes.body.data.deliveryCharge).toBe(90);
+    expect(draftRes.body.data.total).toBe(1090);
     expect(draftRes.body.data.status).toBe('draft');
     const orderId = draftRes.body.data.id;
 
@@ -521,7 +521,7 @@ describe('checkout flow — Razorpay online payment', () => {
 
     // /verify now independently fetches the payment from Razorpay and
     // checks its real captured status/amount against the order total
-    // ((750 + ₹90 Speed Post: 0.5 kg within Maharashtra, GST incl.) * 100
+    // ((750 + ₹90 Speed Post: 50 g default weight within Maharashtra, GST incl.) * 100
     // paise) before trusting the signature-valid ids.
     expect(db.orders[orderId].total).toBe(840);
     razorpayInstance.payments.fetch.mockResolvedValue({
@@ -712,5 +712,67 @@ describe('checkout flow — simultaneous purchase of the last item', () => {
       .set('x-user-id', loser);
     expect(winnerCart.body.data).toEqual([]);
     expect(loserCart.body.data).toHaveLength(1);
+  });
+});
+
+describe('checkout flow — separate Buy Now', () => {
+  it('orders only the Buy Now item and leaves the rest of the cart untouched after payment', async () => {
+    const horn = seedProduct({ price: 300, stock: 10 });
+    const capsule = seedProduct({ price: 9, stock: 80 });
+    const address = seedAddress('user_1');
+
+    // Cart already holds a horn and 37 capsules.
+    await request(app)
+      .post('/api/cart')
+      .set('x-user-id', 'user_1')
+      .send({
+        cartItems: [
+          { productId: horn.id, quantity: 1 },
+          { productId: capsule.id, quantity: 37 },
+        ],
+      });
+
+    // Buy Now: 10 capsules only.
+    const draftRes = await request(app)
+      .post('/api/order')
+      .set('x-user-id', 'user_1')
+      .send({ selectedAddressId: address.id, buyNow: { productId: capsule.id, quantity: 10 } });
+    expect(draftRes.status).toBe(201);
+    const orderId = draftRes.body.data.id;
+    const items = db.orderItems.filter((i) => i.orderId === orderId);
+    expect(items).toEqual([expect.objectContaining({ productId: capsule.id, quantity: 10 })]);
+    expect(draftRes.body.data.subtotal).toBe(90);
+    // 10 × 50 g default weight = 500 g within Maharashtra → ceil(76 × 1.18)
+    expect(draftRes.body.data.deliveryCharge).toBe(90);
+    expect(db.orders[orderId].isBuyNow).toBe(true);
+
+    razorpayInstance.orders.create.mockResolvedValue({ id: 'rzp_order_bn' });
+    const createRes = await request(app)
+      .post('/api/payment/create-orderid')
+      .set('x-user-id', 'user_1')
+      .send();
+    expect(createRes.status).toBe(200);
+
+    const signature = crypto
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update('rzp_order_bn|pay_bn')
+      .digest('hex');
+    razorpayInstance.payments.fetch.mockResolvedValue({
+      order_id: 'rzp_order_bn',
+      status: 'captured',
+      amount: 18000, // (90 + 90) × 100
+    });
+    const verifyRes = await request(app)
+      .post('/api/payment/verify')
+      .set('x-user-id', 'user_1')
+      .send({ razorpay_order_id: 'rzp_order_bn', razorpay_payment_id: 'pay_bn', razorpay_signature: signature });
+    expect(verifyRes.status).toBe(200);
+    expect(db.orders[orderId].status).toBe('confirmed');
+    expect(db.products[capsule.id].stock).toBe(70);
+
+    // The cart is exactly as before: the horn and the 37 capsules are still there.
+    const cartAfter = await request(app).get('/api/cart').set('x-user-id', 'user_1');
+    const byProduct = Object.fromEntries(cartAfter.body.data.map((r) => [r.productId, r.quantity]));
+    expect(byProduct).toEqual({ [horn.id]: 1, [capsule.id]: 37 });
   });
 });

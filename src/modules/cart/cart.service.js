@@ -10,7 +10,6 @@ const CustomError = require('@utils/customError');
 const logger = require('@config/logger');
 const withTransactionRetry = require('@utils/withTransactionRetry');
 const {
-  calculateDeliveryCharge,
   calculateDiscount,
 } = require('@constants/pricing');
 
@@ -131,13 +130,24 @@ const getCart = async (userId) => {
 // attached to it yet, so baking a phantom 0 "discount" line into the
 // summary just to mirror the order shape would be misleading rather than
 // the actual "final payable amount" of the cart in its current state.
+//
+// Delivery is NOT part of the cart preview: it's the Speed Post charge for
+// the order's weight and delivery address (src/constants/speedPost.js), so
+// it can only be priced once an address is chosen at checkout — the draft
+// order (order.service.js) is the one place it's calculated. The cart
+// therefore reports 0 here, flagged with deliveryChargedAtCheckout, and its
+// total is the amount before delivery.
 const summarizeCart = (rows) => {
   const subtotal = rows.reduce(
     (sum, row) => sum + row.product.price * row.quantity,
     0
   );
-  const deliveryCharge = calculateDeliveryCharge(subtotal);
-  return { subtotal, deliveryCharge, total: subtotal + deliveryCharge };
+  return {
+    subtotal,
+    deliveryCharge: 0,
+    deliveryChargedAtCheckout: true,
+    total: subtotal,
+  };
 };
 
 // POST /cart/coupon — validates a coupon against the caller's *current*
@@ -153,12 +163,13 @@ const previewCoupon = async (userId, couponCode) => {
   if (rows.length === 0) {
     throw new CustomError('Your cart is empty', 400);
   }
-  const { subtotal, deliveryCharge } = summarizeCart(rows);
+  const { subtotal, deliveryCharge, deliveryChargedAtCheckout } = summarizeCart(rows);
   const discount = calculateDiscount(subtotal, couponCode); // throws if invalid/expired
   return {
     couponCode,
     subtotal,
     deliveryCharge,
+    deliveryChargedAtCheckout,
     discount,
     total: Math.max(0, subtotal + deliveryCharge - discount),
   };

@@ -484,6 +484,7 @@ exports.createDraftOrderService = async (
             discount,
             couponCode: couponCode || null,
             addressId: selectedAddressId,
+            isBuyNow: !!buyNowItem,
           },
         });
       } else {
@@ -497,6 +498,7 @@ exports.createDraftOrderService = async (
             couponCode: couponCode || null,
             status: 'draft',
             addressId: selectedAddressId,
+            isBuyNow: !!buyNowItem,
           },
         });
 

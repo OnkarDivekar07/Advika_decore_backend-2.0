@@ -254,6 +254,23 @@ describe('payment.service', () => {
       cartQueue.add.mockReset();
     });
 
+    it('leaves the cart untouched for a paid Buy Now order (isBuyNow)', async () => {
+      mockOrder.updateMany.mockResolvedValue({ count: 1 });
+      mockOrder.findUnique.mockResolvedValue({
+        id: 'order_1',
+        userId: 'user_1',
+        isBuyNow: true,
+        orderItems: [{ productId: 'p1', quantity: 10 }],
+      });
+      inventoryService.decrementStockForOrder.mockResolvedValue([]);
+
+      await paymentService.updateOrderAfterPayment('rzp_order_1', 'pay_1');
+
+      expect(inventoryService.decrementStockForOrder).toHaveBeenCalled();
+      expect(cartQueue.add).not.toHaveBeenCalledWith('clear-cart', expect.anything());
+      expect(notificationQueue.add).toHaveBeenCalledWith('order-confirmation', { orderId: 'order_1' });
+    });
+
     it('decrements stock and clears the cart the first time an order is marked paid', async () => {
       mockOrder.updateMany.mockResolvedValue({ count: 1 });
       mockOrder.findUnique.mockResolvedValue({

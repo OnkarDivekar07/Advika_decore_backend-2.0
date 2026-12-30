@@ -407,8 +407,21 @@ describe('createDraftOrderService', () => {
       );
       expect(mockOrder.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ total: 999, subtotal: 999 }),
+          data: expect.objectContaining({ total: 999, subtotal: 999, isBuyNow: true }),
         })
+      );
+    });
+
+    it('marks a normal cart checkout as not Buy Now when it replaces an earlier Buy Now draft', async () => {
+      mockCart.findMany.mockResolvedValue([cartRow()]);
+      mockOrder.findFirst.mockResolvedValue({ id: 'order_1', isBuyNow: true });
+      mockOrder.update.mockResolvedValue({ id: 'order_1' });
+      mockOrder.findUnique.mockResolvedValue({ id: 'order_1' });
+
+      await orderService.createDraftOrderService('user_1', null);
+
+      expect(mockOrder.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ isBuyNow: false }) })
       );
     });
 

@@ -235,6 +235,11 @@ model Order {
   // only when a COD order is placed — and then already included in `total`
   // — so online orders and older orders simply have no value here.
   codFee              Float?
+  // true for a Flipkart-style Buy Now order (one product, built without
+  // the cart — see order.service.js createDraftOrderService). After
+  // payment the customer's cart is left untouched for these (see
+  // payment.service.js runFulfillment). Null/false = normal cart checkout.
+  isBuyNow            Boolean?
   // Discount/coupon placeholder architecture: both fields are optional so
   // existing orders (predating this) keep working unchanged. `discount` is
   // always 0 today (see calculateDiscount in src/constants/pricing.js — no

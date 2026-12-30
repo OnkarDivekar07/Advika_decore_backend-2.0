@@ -25,9 +25,10 @@ const ORIGIN_LOCAL_PINCODE_PREFIX = '411';
 const WITHIN_STATE_PREFIXES = ['40', '41', '42', '43', '44'];
 const GOA_PREFIX = '403';
 const GST_RATE = 0.18;
-// Same fallback shipping.service.js's computeOrderWeight uses for a
-// product whose packed weight (Product.weightKg) hasn't been set yet.
-const DEFAULT_ITEM_WEIGHT_KG = 0.5;
+// Fallback for a product whose packed weight (Product.weightKg) hasn't been
+// set yet: 50 g per unit. (Delhivery's own fallback in shipping.service.js
+// is separate and unchanged.)
+const DEFAULT_ITEM_WEIGHT_KG = 0.05;
 
 const ZONES = Object.freeze({
   LOCAL: 'local',
@@ -49,7 +50,7 @@ const SLABS = [
 const ADDITIONAL_PER_KG = { local: 35, withinState: 60, otherStates: 120 };
 const ZONE_COLUMN = { local: 1, withinState: 2, otherStates: 3 };
 
-/** Total packed weight in grams (product.weightKg × quantity, 0.5 kg fallback). */
+/** Total packed weight in grams (product.weightKg × quantity, 50 g fallback). */
 function computeWeightGrams(items = []) {
   let kg = 0;
   for (const item of items) {
