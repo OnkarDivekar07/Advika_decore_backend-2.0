@@ -2,6 +2,7 @@ const paymentService = require('./payment.service');
 const orderService = require('@modules/order/order.service');
 const CustomError = require('@utils/customError');
 const prisma = require('@config/prisma');
+const env = require('@config/env');
 const {
   RECONCILABLE_PAYMENT_STATUSES,
   isPendingPaymentOrderId,
@@ -315,6 +316,15 @@ exports.placeCODOrder = async (req, res, next) => {
 
     if (method !== 'cod') {
       throw new CustomError('Invalid method', 401);
+    }
+
+    // COD switched off (COD_ENABLED, src/config/env.js): refuse new COD
+    // orders before anything is reserved. Nothing else changes.
+    if (!env.codEnabled) {
+      throw new CustomError(
+        'Cash on Delivery is not available right now. Please pay online.',
+        403
+      );
     }
 
     const result = await paymentService.handleCODOrder(orderId, userId);

@@ -3,10 +3,8 @@ const redis = require('@config/redis');
 const logger = require('@config/logger');
 const CustomError = require('@utils/customError');
 const withTransactionRetry = require('@utils/withTransactionRetry');
-const {
-  calculateDeliveryCharge,
-  calculateDiscount,
-} = require('@constants/pricing');
+const { calculateDiscount } = require('@constants/pricing');
+const { calculateSpeedPostCharge } = require('@constants/speedPost');
 const {
   makePendingPaymentOrderId,
   isPendingPaymentOrderId,
@@ -278,7 +276,11 @@ exports.detectAddressConflict = async (
  * @returns {Array<object>} conflicts — empty array if the stored delivery charge/total still match the current rule
  */
 exports.detectPricingConflict = (order) => {
-  const deliveryCharge = calculateDeliveryCharge(order.subtotal);
+  // Delivery is now the Speed Post charge for the order's own weight and
+  // address (see src/constants/speedPost.js), fixed when the draft order is
+  // built — so this re-checks the stored total's arithmetic against that
+  // stored charge rather than re-deriving a flat, subtotal-based rule.
+  const deliveryCharge = order.deliveryCharge ?? 0;
   const total = Math.max(
     0,
     order.subtotal + deliveryCharge - (order.discount || 0)
@@ -307,6 +309,7 @@ exports.createDraftOrderService = async (
 ) => {
   if (!userId) throw new CustomError('User ID is required', 404);
 
+  let deliveryAddress = null;
   if (selectedAddressId) {
     const address = await prisma.address.findUnique({
       where: { id: selectedAddressId },
@@ -314,6 +317,7 @@ exports.createDraftOrderService = async (
     if (!address || address.userId !== userId) {
       throw new CustomError('Invalid or unauthorized address.', 404);
     }
+    deliveryAddress = address;
   }
 
   const lockKey = `draft-order-lock:${userId}`;
@@ -435,7 +439,12 @@ exports.createDraftOrderService = async (
       // and what shipping.service.js collects for COD, so computing it here
       // is what makes the amount the customer is charged match what the cart
       // page previewed, not just what the cart's line items sum to.
-      const deliveryCharge = calculateDeliveryCharge(subtotal);
+      // Speed Post tariff for this order's packed weight and delivery
+      // address, GST included — see src/constants/speedPost.js.
+      const deliveryCharge = calculateSpeedPostCharge({
+        items: cartItems,
+        address: deliveryAddress,
+      });
       // Discount/coupon placeholder — see calculateDiscount in
       // src/constants/pricing.js. Throws (rather than silently ignoring) if
       // couponCode is set but doesn't resolve to a real coupon, so a bad code

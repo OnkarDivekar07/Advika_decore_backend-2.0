@@ -93,7 +93,7 @@ const seedAddress = (userId) => {
   // order creation (see order.service.js) — an address without one would
   // fail that check for real (INVALID_FORMAT), not exercise the checkout
   // path this suite is actually testing.
-  db.addresses[id] = { id, userId, pincode: '400001' };
+  db.addresses[id] = { id, userId, pincode: '400001', state: 'Maharashtra' };
   return db.addresses[id];
 };
 
@@ -389,7 +389,10 @@ describe('checkout flow — Cash on Delivery', () => {
       .set('x-user-id', 'user_1')
       .send({ selectedAddressId: address.id });
     expect(draftRes.status).toBe(201);
-    expect(draftRes.body.data.total).toBe(1000); // 500 * 2
+    // 500 * 2 + Speed Post delivery: 2 × 0.5 kg (default weight) = 1 kg
+    // within Maharashtra → ₹101 + 18% GST → ₹120 (src/constants/speedPost.js)
+    expect(draftRes.body.data.deliveryCharge).toBe(120);
+    expect(draftRes.body.data.total).toBe(1120);
     expect(draftRes.body.data.status).toBe('draft');
     const orderId = draftRes.body.data.id;
 
@@ -518,11 +521,13 @@ describe('checkout flow — Razorpay online payment', () => {
 
     // /verify now independently fetches the payment from Razorpay and
     // checks its real captured status/amount against the order total
-    // (750 * 100 paise) before trusting the signature-valid ids.
+    // ((750 + ₹90 Speed Post: 0.5 kg within Maharashtra, GST incl.) * 100
+    // paise) before trusting the signature-valid ids.
+    expect(db.orders[orderId].total).toBe(840);
     razorpayInstance.payments.fetch.mockResolvedValue({
       order_id: 'rzp_order_1',
       status: 'captured',
-      amount: 75000,
+      amount: 84000,
     });
 
     const verifyRes = await request(app)

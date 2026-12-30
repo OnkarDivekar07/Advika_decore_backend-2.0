@@ -41,3 +41,8 @@ process.env.DELHIVERY_PICKUP_LOCATION_NAME = 'dummy_pickup_location';
 process.env.DELHIVERY_SELLER_NAME = 'dummy_seller_name';
 process.env.DELHIVERY_PICKUP_PINCODE = '400001';
 process.env.DELHIVERY_WEBHOOK_SECRET = 'dummy_delhivery_webhook_secret';
+
+// COD is OFF in production (prepaid only) but its code is kept; the test
+// suite runs with it ON so that code stays covered. The switched-off
+// behaviour is tested in tests/integration/payment.codDisabled.test.js.
+process.env.COD_ENABLED = 'true';

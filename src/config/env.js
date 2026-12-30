@@ -128,6 +128,18 @@ const codFee = parseNonNegativeNumber(
 // failure as "couldn't check" rather than a fabricated answer either way
 // (see shipping.service.js's checkServiceability, which throws a 503
 // instead of ever guessing).
+// Cash on Delivery on/off. OFF unless COD_ENABLED=true — the store is
+// prepaid only for now. When off, POST /api/payment/cod refuses NEW COD
+// orders (payment.controller.js placeCODOrder); COD orders already placed
+// are untouched (tracking, cancellation, marking paid on delivery all work).
+const rawCodEnabled = String(process.env.COD_ENABLED ?? '').trim().toLowerCase();
+if (!['', 'true', 'false'].includes(rawCodEnabled)) {
+  throw new Error(
+    `Invalid COD_ENABLED: '${process.env.COD_ENABLED}' — must be true or false`
+  );
+}
+const codEnabled = rawCodEnabled === 'true';
+
 const ALLOWED_SHIPPING_FALLBACK_POLICIES = ['fail_open', 'fail_closed'];
 const rawShippingFallbackPolicy =
   process.env.SHIPPING_SERVICEABILITY_FALLBACK_POLICY;
@@ -173,6 +185,7 @@ module.exports = {
   freeDeliveryThreshold,
   deliveryCharge,
   codFee,
+  codEnabled,
   shippingServiceabilityFallbackPolicy,
   paymentAttemptTimeoutMinutes,
   // Add more as needed

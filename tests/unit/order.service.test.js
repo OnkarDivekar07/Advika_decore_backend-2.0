@@ -46,6 +46,16 @@ jest.mock('@modules/shipping/shipping.service', () => ({
   checkDeliveryEligibility: jest.fn(),
 }));
 
+// Delivery is the Speed Post charge for the order's weight + address (see
+// src/constants/speedPost.js, covered by its own tests). Mocked to 0 here so
+// the price/stock/total tests below stay about prices; the delivery-charge
+// tests switch it back to the real implementation.
+jest.mock('@constants/speedPost', () => ({
+  calculateSpeedPostCharge: jest.fn(() => 0),
+}));
+const speedPost = require('@constants/speedPost');
+const realSpeedPost = jest.requireActual('@constants/speedPost');
+
 const shippingService = require('@modules/shipping/shipping.service');
 const orderService = require('@modules/order/order.service');
 
@@ -88,6 +98,7 @@ beforeEach(() => {
   mockPrisma.$transaction.mockClear();
   mockRedis.set.mockReset().mockResolvedValue('OK');
   mockRedis.del.mockReset().mockResolvedValue(1);
+  speedPost.calculateSpeedPostCharge.mockReset().mockReturnValue(0);
 });
 
 describe('createDraftOrderService', () => {
@@ -233,50 +244,71 @@ describe('createDraftOrderService', () => {
     );
   });
 
-  // See src/constants/pricing.js — ₹49 delivery charge below a ₹600
-  // subtotal, free at or above it. This is what actually gets charged
-  // (payment.controller.js reads `draftOrder.total`), so it has to be
-  // right here, not just in the cart-page preview.
-  it('adds the ₹49 delivery charge to the total when the subtotal is below ₹600', async () => {
-    mockCart.findMany.mockResolvedValue([
-      cartRow({ product: { price: 199 }, quantity: 2 }),
-    ]); // 398 subtotal
-    mockOrder.findFirst.mockResolvedValue(null);
-    mockOrder.create.mockResolvedValue({ id: 'order_1' });
-    mockOrder.findUnique.mockResolvedValue({ id: 'order_1', total: 447 });
+  // Delivery = Speed Post retail tariff for the cart's packed weight and the
+  // selected address, GST included (src/constants/speedPost.js). This is
+  // what actually gets charged (payment.controller.js reads
+  // `draftOrder.total`), so it has to be right here.
+  describe('Speed Post delivery charge', () => {
+    beforeEach(() => {
+      speedPost.calculateSpeedPostCharge.mockImplementation(
+        realSpeedPost.calculateSpeedPostCharge
+      );
+    });
 
-    await orderService.createDraftOrderService('user_1', null);
+    it('adds the Speed Post charge for the weight and address to the total (5 kg to Delhi = ₹810)', async () => {
+      mockAddress.findUnique.mockResolvedValue({
+        id: 'addr_1',
+        userId: 'user_1',
+        pincode: '110001',
+        state: 'Delhi',
+      });
+      mockCart.findMany.mockResolvedValue([
+        cartRow({ product: { price: 500, weightKg: 2.5 }, quantity: 2 }),
+      ]); // 1000 subtotal, 5 kg
+      mockOrder.findFirst.mockResolvedValue(null);
+      mockOrder.create.mockResolvedValue({ id: 'order_1' });
+      mockOrder.findUnique.mockResolvedValue({ id: 'order_1', total: 1810 });
 
-    expect(mockOrder.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          total: 447,
-          subtotal: 398,
-          deliveryCharge: 49,
-        }),
-      })
-    );
-  });
+      await orderService.createDraftOrderService('user_1', 'addr_1');
 
-  it('waives the delivery charge once the subtotal reaches exactly ₹600', async () => {
-    mockCart.findMany.mockResolvedValue([
-      cartRow({ product: { price: 600 }, quantity: 1 }),
-    ]);
-    mockOrder.findFirst.mockResolvedValue(null);
-    mockOrder.create.mockResolvedValue({ id: 'order_1' });
-    mockOrder.findUnique.mockResolvedValue({ id: 'order_1', total: 600 });
+      expect(mockOrder.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 1000,
+            deliveryCharge: 810,
+            total: 1810,
+          }),
+        })
+      );
+    });
 
-    await orderService.createDraftOrderService('user_1', null);
+    it('never waives delivery, however large the subtotal (no free-delivery threshold)', async () => {
+      mockAddress.findUnique.mockResolvedValue({
+        id: 'addr_1',
+        userId: 'user_1',
+        pincode: '411001',
+        state: 'Maharashtra',
+      });
+      mockCart.findMany.mockResolvedValue([
+        cartRow({ product: { price: 9999, weightKg: 0.4 }, quantity: 1 }),
+      ]);
+      mockOrder.findFirst.mockResolvedValue(null);
+      mockOrder.create.mockResolvedValue({ id: 'order_1' });
+      mockOrder.findUnique.mockResolvedValue({ id: 'order_1', total: 10033 });
 
-    expect(mockOrder.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          total: 600,
-          subtotal: 600,
-          deliveryCharge: 0,
-        }),
-      })
-    );
+      await orderService.createDraftOrderService('user_1', 'addr_1');
+
+      // 400 g within Pune → ₹28 + 18% GST → ₹34
+      expect(mockOrder.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 9999,
+            deliveryCharge: 34,
+            total: 10033,
+          }),
+        })
+      );
+    });
   });
 
   it('replaces an existing draft order (clears old items, writes new ones) rather than creating a second draft', async () => {
@@ -953,62 +985,25 @@ describe('detectAddressConflict', () => {
   });
 });
 
-// Delivery-charge/total drift — the guard that catches an env-level
-// pricing config change (FREE_DELIVERY_THRESHOLD/DELIVERY_CHARGE — see
-// src/constants/pricing.js) made after a draft order was created, which
-// detectOrderConflicts alone (item price/stock only) would never catch.
-// Test env: ₹49 delivery charge below a ₹600 subtotal, free at/above it —
-// same figures the createDraftOrderService tests above use.
+// The stored total must still equal subtotal + the order's own stored
+// delivery charge - discount. The delivery charge itself (Speed Post, by
+// weight + address) is fixed when the draft is built and re-derived every
+// time the draft is refreshed — see createDraftOrderService.
 describe('detectPricingConflict', () => {
-  it('returns no conflicts when the stored delivery charge/total still match the current rule', () => {
-    const order = {
-      subtotal: 398,
-      discount: 0,
-      deliveryCharge: 49,
-      total: 447,
-    };
+  it('returns no conflicts when the stored total matches subtotal + delivery charge - discount', () => {
+    const order = { subtotal: 398, discount: 0, deliveryCharge: 169, total: 567 };
 
     expect(orderService.detectPricingConflict(order)).toEqual([]);
   });
 
-  it('returns no conflicts for a free-delivery order at/above the threshold', () => {
-    const order = { subtotal: 600, discount: 0, deliveryCharge: 0, total: 600 };
+  it('flags a pricing_changed conflict when the stored total no longer adds up', () => {
+    const order = { subtotal: 600, discount: 0, deliveryCharge: 107, total: 649 };
 
-    expect(orderService.detectPricingConflict(order)).toEqual([]);
-  });
-
-  it('flags a pricing_changed conflict when the stored delivery charge no longer matches the current rule', () => {
-    // Stored as if delivery had been free (e.g. computed under a since-
-    // lowered threshold, or before DELIVERY_CHARGE was raised) — the
-    // current rule (₹49 below ₹600) now disagrees.
-    const order = { subtotal: 398, discount: 0, deliveryCharge: 0, total: 398 };
-
-    const conflicts = orderService.detectPricingConflict(order);
-
-    expect(conflicts).toEqual([
-      expect.objectContaining({
-        type: 'pricing_changed',
-        previousTotal: 398,
-        currentTotal: 447,
-      }),
-    ]);
-  });
-
-  it('flags a pricing_changed conflict when the stored total no longer matches subtotal + current delivery charge - discount', () => {
-    const order = {
-      subtotal: 600,
-      discount: 0,
-      deliveryCharge: 49,
-      total: 649,
-    };
-
-    const conflicts = orderService.detectPricingConflict(order);
-
-    expect(conflicts).toEqual([
+    expect(orderService.detectPricingConflict(order)).toEqual([
       expect.objectContaining({
         type: 'pricing_changed',
         previousTotal: 649,
-        currentTotal: 600,
+        currentTotal: 707,
       }),
     ]);
   });
