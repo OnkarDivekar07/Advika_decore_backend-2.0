@@ -255,7 +255,7 @@ describe('createDraftOrderService', () => {
       );
     });
 
-    it('adds the Speed Post charge for the weight and address to the total (5 kg to Delhi = ₹810)', async () => {
+    it('adds the Speed Post charge for the weight and address to the total (5 kg slab to Delhi = ₹810)', async () => {
       mockAddress.findUnique.mockResolvedValue({
         id: 'addr_1',
         userId: 'user_1',
@@ -263,8 +263,8 @@ describe('createDraftOrderService', () => {
         state: 'Delhi',
       });
       mockCart.findMany.mockResolvedValue([
-        cartRow({ product: { price: 500, weightKg: 2.5 }, quantity: 2 }),
-      ]); // 1000 subtotal, 5 kg
+        cartRow({ product: { price: 500, weightKg: 2.45 }, quantity: 2 }),
+      ]); // 1000 subtotal, 4.9 kg + 50 g packaging = 4.95 kg (5 kg slab)
       mockOrder.findFirst.mockResolvedValue(null);
       mockOrder.create.mockResolvedValue({ id: 'order_1' });
       mockOrder.findUnique.mockResolvedValue({ id: 'order_1', total: 1810 });
@@ -286,7 +286,7 @@ describe('createDraftOrderService', () => {
       mockAddress.findUnique.mockResolvedValue({
         id: 'addr_1',
         userId: 'user_1',
-        pincode: '411001',
+        pincode: '412215',
         state: 'Maharashtra',
       });
       mockCart.findMany.mockResolvedValue([
@@ -298,7 +298,7 @@ describe('createDraftOrderService', () => {
 
       await orderService.createDraftOrderService('user_1', 'addr_1');
 
-      // 400 g within Pune → ₹28 + 18% GST → ₹34
+      // 400 g + 50 g packaging, Local (Varvand 412215) → ₹28 + 18% GST → ₹34
       expect(mockOrder.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({

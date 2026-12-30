@@ -7,6 +7,7 @@ const {
 } = require('../../../src/constants/speedPost');
 
 const item = (weightKg, quantity = 1) => ({ quantity, product: { weightKg } });
+const VARVAND = { pincode: '412215', state: 'Maharashtra' };
 const PUNE = { pincode: '411001', state: 'Maharashtra' };
 const NAGPUR = { pincode: '440001', state: 'Maharashtra' };
 const DELHI = { pincode: '110001', state: 'Delhi' };
@@ -23,9 +24,13 @@ describe('speedPost — weight', () => {
   });
 });
 
-describe('speedPost — zone (from Pune, Maharashtra)', () => {
-  it('Pune city pincodes (411xxx) are Local', () => {
-    expect(resolveZone(PUNE)).toBe(ZONES.LOCAL);
+describe('speedPost — zone (booked at Varvand 412215, Maharashtra)', () => {
+  it('Varvand (412215) is Local', () => {
+    expect(resolveZone(VARVAND)).toBe(ZONES.LOCAL);
+  });
+  it('Pune city (411xxx) and nearby 412xxx pincodes are Within State, not Local', () => {
+    expect(resolveZone(PUNE)).toBe(ZONES.WITHIN_STATE);
+    expect(resolveZone({ pincode: '412219' })).toBe(ZONES.WITHIN_STATE);
   });
   it('rest of Maharashtra (pincodes 40–44) is Within State', () => {
     expect(resolveZone(NAGPUR)).toBe(ZONES.WITHIN_STATE);
@@ -39,7 +44,7 @@ describe('speedPost — zone (from Pune, Maharashtra)', () => {
   it('ignores the typed state — only the pincode decides', () => {
     expect(resolveZone({ pincode: '110001', state: 'Maharashtra' })).toBe(ZONES.OTHER_STATES);
     expect(resolveZone({ pincode: '440001', state: 'Maharastra' })).toBe(ZONES.WITHIN_STATE);
-    expect(resolveZone({ pincode: '411001', state: 'Delhi' })).toBe(ZONES.LOCAL);
+    expect(resolveZone({ pincode: '412215', state: 'Delhi' })).toBe(ZONES.LOCAL);
   });
   it('a malformed pincode uses the Other States rate', () => {
     expect(resolveZone({ pincode: '4110' })).toBe(ZONES.OTHER_STATES);
@@ -66,17 +71,23 @@ describe('speedPost — official retail tariff (before GST)', () => {
   });
 });
 
-describe('calculateSpeedPostCharge — GST included, rounded up', () => {
-  it('5 kg to another state = ceil(686 × 1.18) = ₹810', () => {
-    expect(calculateSpeedPostCharge({ items: [item(5)], address: DELHI })).toBe(810);
+describe('calculateSpeedPostCharge — GST included, rounded up, 50 g packaging added', () => {
+  it('4.9 kg (+50 g box) to another state = ceil(686 × 1.18) = ₹810', () => {
+    expect(calculateSpeedPostCharge({ items: [item(4.9)], address: DELHI })).toBe(810);
   });
-  it('5 kg within Maharashtra = ceil(361 × 1.18) = ₹426', () => {
-    expect(calculateSpeedPostCharge({ items: [item(5)], address: NAGPUR })).toBe(426);
+  it('4.9 kg (+50 g box) within Maharashtra = ceil(361 × 1.18) = ₹426', () => {
+    expect(calculateSpeedPostCharge({ items: [item(4.9)], address: NAGPUR })).toBe(426);
   });
-  it('500 g in Pune = ceil(28 × 1.18) = ₹34', () => {
-    expect(calculateSpeedPostCharge({ items: [item(0.5)], address: PUNE })).toBe(34);
+  it('26 × 5.9 g capsules (153 g + 50 g box) in Varvand = ceil(28 × 1.18) = ₹34', () => {
+    expect(calculateSpeedPostCharge({ items: [item(0.0059, 26)], address: VARVAND })).toBe(34);
   });
-  it('an empty order has no delivery charge', () => {
-    expect(calculateSpeedPostCharge({ items: [], address: PUNE })).toBe(0);
+  it('the same parcel to Pune city is Within State = ceil(76 × 1.18) = ₹90', () => {
+    expect(calculateSpeedPostCharge({ items: [item(0.0059, 26)], address: PUNE })).toBe(90);
+  });
+  it('packaging can push a parcel into the next slab (480 g + 50 g → 1 kg slab)', () => {
+    expect(calculateSpeedPostCharge({ items: [item(0.48)], address: NAGPUR })).toBe(120); // ceil(101 × 1.18)
+  });
+  it('an empty order has no delivery charge (no packaging on nothing)', () => {
+    expect(calculateSpeedPostCharge({ items: [], address: VARVAND })).toBe(0);
   });
 });

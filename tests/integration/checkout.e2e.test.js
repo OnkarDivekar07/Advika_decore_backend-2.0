@@ -389,8 +389,8 @@ describe('checkout flow — Cash on Delivery', () => {
       .set('x-user-id', 'user_1')
       .send({ selectedAddressId: address.id });
     expect(draftRes.status).toBe(201);
-    // 500 * 2 + Speed Post delivery: 2 × 50 g (default weight) = 100 g
-    // within Maharashtra → ₹76 + 18% GST → ₹90 (src/constants/speedPost.js)
+    // 500 * 2 + Speed Post delivery: 2 × 50 g (default weight) + 50 g
+    // packaging = 150 g within Maharashtra → ₹76 + 18% GST → ₹90 (src/constants/speedPost.js)
     expect(draftRes.body.data.deliveryCharge).toBe(90);
     expect(draftRes.body.data.total).toBe(1090);
     expect(draftRes.body.data.status).toBe('draft');
@@ -521,7 +521,7 @@ describe('checkout flow — Razorpay online payment', () => {
 
     // /verify now independently fetches the payment from Razorpay and
     // checks its real captured status/amount against the order total
-    // ((750 + ₹90 Speed Post: 50 g default weight within Maharashtra, GST incl.) * 100
+    // ((750 + ₹90 Speed Post: 50 g default weight + 50 g packaging within Maharashtra, GST incl.) * 100
     // paise) before trusting the signature-valid ids.
     expect(db.orders[orderId].total).toBe(840);
     razorpayInstance.payments.fetch.mockResolvedValue({
@@ -742,8 +742,9 @@ describe('checkout flow — separate Buy Now', () => {
     const items = db.orderItems.filter((i) => i.orderId === orderId);
     expect(items).toEqual([expect.objectContaining({ productId: capsule.id, quantity: 10 })]);
     expect(draftRes.body.data.subtotal).toBe(90);
-    // 10 × 50 g default weight = 500 g within Maharashtra → ceil(76 × 1.18)
-    expect(draftRes.body.data.deliveryCharge).toBe(90);
+    // 10 × 50 g default weight + 50 g packaging = 550 g within Maharashtra
+    // → 1 kg slab → ceil(101 × 1.18)
+    expect(draftRes.body.data.deliveryCharge).toBe(120);
     expect(db.orders[orderId].isBuyNow).toBe(true);
 
     razorpayInstance.orders.create.mockResolvedValue({ id: 'rzp_order_bn' });
@@ -760,7 +761,7 @@ describe('checkout flow — separate Buy Now', () => {
     razorpayInstance.payments.fetch.mockResolvedValue({
       order_id: 'rzp_order_bn',
       status: 'captured',
-      amount: 18000, // (90 + 90) × 100
+      amount: 21000, // (90 + 120) × 100
     });
     const verifyRes = await request(app)
       .post('/api/payment/verify')

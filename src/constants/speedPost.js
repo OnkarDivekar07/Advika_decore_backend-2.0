@@ -8,12 +8,16 @@
 // effective 01.08.2026 (S.O. 4241 (E)). Update RATES below if India Post
 // revises it.
 //
-// Zone rule (shipping from Pune, Maharashtra) — decided from the PINCODE
-// only, never the free-text "state" the customer types (which could be
-// mistyped, or set to Maharashtra to get a cheaper rate):
-//   - LOCAL        pincode starts with 411 (Pune / PCMC city)
+// Zone rule (parcels are booked at Varvand, 412215, Pune district,
+// Maharashtra) — decided from the PINCODE only, never the free-text "state"
+// the customer types (which could be mistyped, or set to Maharashtra to get
+// a cheaper rate):
+//   - LOCAL        pincode is in LOCAL_PINCODES (Varvand's own delivery
+//                  area). Add a pincode here only once the post office
+//                  confirms it gets the Local rate.
 //   - WITHIN_STATE pincode starts with 40–44 (Maharashtra postal circle),
-//                  except 403xxx, which is Goa
+//                  except 403xxx, which is Goa. This includes Pune city
+//                  (411xxx) — it is not "local" from Varvand.
 //   - OTHER_STATES everything else. India Post's separate "Zone / Metro"
 //                  column is deliberately not used: its boundaries aren't
 //                  published clearly, and the Other-States rate is the
@@ -21,7 +25,7 @@
 //
 // Pure functions only — no DB, no env, no network.
 
-const ORIGIN_LOCAL_PINCODE_PREFIX = '411';
+const LOCAL_PINCODES = ['412215']; // Varvand (booking post office)
 const WITHIN_STATE_PREFIXES = ['40', '41', '42', '43', '44'];
 const GOA_PREFIX = '403';
 const GST_RATE = 0.18;
@@ -29,6 +33,9 @@ const GST_RATE = 0.18;
 // set yet: 50 g per unit. (Delhivery's own fallback in shipping.service.js
 // is separate and unchanged.)
 const DEFAULT_ITEM_WEIGHT_KG = 0.05;
+// Box + tape + padding, added once per parcel so the slab we charge matches
+// the weight the post office puts on the scale.
+const PACKAGING_GRAMS = 50;
 
 const ZONES = Object.freeze({
   LOCAL: 'local',
@@ -67,7 +74,7 @@ function computeWeightGrams(items = []) {
 function resolveZone(address) {
   const pincode = String(address?.pincode ?? '').trim();
   if (!/^[1-9][0-9]{5}$/.test(pincode)) return ZONES.OTHER_STATES;
-  if (pincode.startsWith(ORIGIN_LOCAL_PINCODE_PREFIX)) return ZONES.LOCAL;
+  if (LOCAL_PINCODES.includes(pincode)) return ZONES.LOCAL;
   if (pincode.startsWith(GOA_PREFIX)) return ZONES.OTHER_STATES;
   if (WITHIN_STATE_PREFIXES.some((p) => pincode.startsWith(p))) return ZONES.WITHIN_STATE;
   return ZONES.OTHER_STATES;
@@ -90,8 +97,9 @@ function tariffBeforeGst(grams, zone) {
  * @returns {number}
  */
 function calculateSpeedPostCharge({ items, address } = {}) {
-  const grams = computeWeightGrams(items);
-  if (grams <= 0) return 0;
+  const productGrams = computeWeightGrams(items);
+  if (productGrams <= 0) return 0;
+  const grams = productGrams + PACKAGING_GRAMS;
   const zone = resolveZone(address);
   // Round to paise before ceil so float noise (e.g. 100 × 1.18 =
   // 118.00000000000001) can't add a spurious extra rupee.
@@ -102,6 +110,7 @@ function calculateSpeedPostCharge({ items, address } = {}) {
 module.exports = {
   ZONES,
   GST_RATE,
+  PACKAGING_GRAMS,
   computeWeightGrams,
   resolveZone,
   tariffBeforeGst,
